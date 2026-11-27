@@ -1,6 +1,6 @@
 ---
 name: hn-paper-update
-description: 해커뉴스 페이퍼의 오늘자 호를 만든다. 이틀 전(UTC) HN 1면(front?day=) 상위 30개와 기사별 댓글(최대 30개)을 수집하고, 제목을 자연스러운 한국어로 옮기고, 기사마다 서브에이전트를 띄워 중간 페이지(원문 요약 + Sonnet으로 번역한 댓글)를 data/ko/에 저장한 뒤 검증한다. 1면의 요약과 리드는 따로 쓰지 않고 중간 페이지 요약의 첫 문단을 쓴다. Claude 데스크톱 앱 루틴에서 매일 오전 6시에 실행하며, "기사 업데이트", "오늘 호 만들어줘", "해커뉴스 페이퍼 갱신" 같은 요청에도 쓴다.
+description: 해커뉴스 페이퍼의 오늘자 호를 만든다. 이틀 전(UTC) HN 1면(front?day=) 상위 30개와 기사별 댓글(최대 30개)을 수집하고, 제목을 자연스러운 한국어로 옮기고, 기사마다 서브에이전트를 띄워 중간 페이지(원문 요약 + Opus 5.5로 번역한 댓글)를 data/ko/에 저장한 뒤 검증한다. 1면의 요약과 리드는 따로 쓰지 않고 중간 페이지 요약의 첫 문단을 쓴다. Claude 데스크톱 앱 루틴에서 매일 오전 6시에 실행하며, "기사 업데이트", "오늘 호 만들어줘", "해커뉴스 페이퍼 갱신" 같은 요청에도 쓴다.
 argument-hint: "[yyyy-MM-dd] [기사 id ...]: 날짜만 주면 그 호의 빠진 번역만 채움(수집하지 않음), id까지 주면 그 기사들의 중간 페이지만"
 allowed-tools: Bash(dotnet run --project src/HnPaper.Web -- collect:*), Bash(dotnet run --project src/HnPaper.Web -- collect-items:*), Bash(dotnet run --project src/HnPaper.Web -- collect-thumbs:*), Bash(dotnet run --project src/HnPaper.Web -- reuse:*), Bash(dotnet run --project src/HnPaper.Web -- merge-comments:*), Bash(dotnet run --project src/HnPaper.Web -- validate:*), Read, Glob, Edit(data/ko/**), WebFetch, Agent, mcp__hn-browser__browser_navigate, mcp__hn-browser__browser_wait_for, mcp__hn-browser__browser_evaluate, mcp__hn-browser__browser_close
 ---
@@ -16,7 +16,7 @@ allowed-tools: Bash(dotnet run --project src/HnPaper.Web -- collect:*), Bash(dot
 | `data/img/{날짜}/{id}-v3.webp`, `{id}-800-v3.webp` | 수집기(`collect`, `collect-thumbs`) | 원문 og 이미지를 WebP로 압축한 대표 이미지(원본 크기 그대로인 것은 1면 톱·기사 페이지용, 16:9 칸 800px을 덮는 크기로 줄인 것은 1면 썸네일용). 사이트가 원문 서버 대신 직접 제공한다 |
 | `data/ko/{날짜}.json` | `reuse`(이미 번역한 기사), 이 스킬(메인, 새 기사) | 제목 번역 |
 | `data/ko/{날짜}/{id}.json` | `reuse`(이미 번역한 기사), `hn-paper-article` 서브에이전트(새 기사) | 중간 페이지 본문(굵은 한 줄 요약 · 왜 중요한가 · 핵심 내용 · HN 반응, 합니다체) |
-| `data/ko/{날짜}/{id}.comments.json` | `reuse`(이미 번역한 댓글), `hn-paper-comments` 서브에이전트(Sonnet 5.5, high, 새 댓글만 번역해 `merge-comments`로 합침) | 중간 페이지 댓글 번역 |
+| `data/ko/{날짜}/{id}.comments.json` | `reuse`(이미 번역한 댓글), `hn-paper-comments` 서브에이전트(Opus 5.5, high, 새 댓글만 번역해 `merge-comments`로 합침) | 중간 페이지 댓글 번역 |
 
 이 스킬은 `data/ko/` 아래만 쓴다. `data/raw`는 고치지 않는다. 사실 정보(순위·숫자·URL·댓글 순서·작성자)는 수집본이 책임진다.
 
@@ -67,7 +67,7 @@ allowed-tools: Bash(dotnet run --project src/HnPaper.Web -- collect:*), Bash(dot
    `오류:`가 하나라도 나오면 고치고 다시 검증한다. `검사 통과`가 나올 때까지 반복한다. `경고:`는 가능하면 고치되, 남겨도 된다. 단, 제목 문체 경고(반말·마침표)는 제목이 고유명사로 끝나 생긴 오탐이 아니면 반드시 고친다.
 6. **보고**: 날짜, 기사 수, 1면 톱 제목, 재사용한 제목·본문·댓글 수(`reuse` 출력), 새로 만든 중간 페이지 수와 새로 번역한 댓글 수, 브라우저로 다시 읽은 기사, 선물 링크로 읽은 기사, 원문을 읽지 못한 기사, 남은 경고를 짧게 알린다. 커밋은 사용자가 요청할 때만 한다.
 
-댓글은 기사당 최대 30개이고, 같은 댓글에 달린 답글은 앞에서부터 3개까지만 담는다. 댓글 번역은 비용을 줄이려고 Sonnet 5.5(추론 high)로 돌리는 `hn-paper-comments`가 맡는다. 메인이 직접 댓글을 번역하지 않는다.
+댓글은 기사당 최대 30개이고, 같은 댓글에 달린 답글은 앞에서부터 3개까지만 담는다. 댓글 번역은 Opus 5.5(추론 high)로 돌리는 `hn-paper-comments`가 맡는다. 메인이 직접 댓글을 번역하지 않는다.
 
 ## 1면 번역본 형식
 
