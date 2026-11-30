@@ -7,8 +7,9 @@ public static class EditionBuilder
 {
     /// <param name="bodies">기사별 본문 번역본(마크다운). 1면 요약과 리드는 이 본문의 첫 문단들을 쓴다.</param>
     /// <param name="thumbs">대표 이미지를 WebP로 압축해 저장해 둔 기사 id와 두 파일(썸네일·원본 크기)의 실제 폭.</param>
+    /// <param name="icons">대표 이미지가 로고·아이콘으로 보이는 기사 id(ThumbnailMaker.LooksLikeIcon). 원문 주소도 쓰지 않고 대표 이미지가 없는 기사로 다룬다.</param>
     public static EditionView Build(RawEdition raw, KoEdition? ko, IReadOnlyDictionary<long, string>? bodies = null,
-        IReadOnlyDictionary<long, (int Small, int Full)>? thumbs = null)
+        IReadOnlyDictionary<long, (int Small, int Full)>? thumbs = null, IReadOnlySet<long>? icons = null)
     {
         var koById = new Dictionary<long, KoStory>();
         foreach (var story in ko?.Stories ?? [])
@@ -25,12 +26,13 @@ public static class EditionBuilder
                 bodies?.TryGetValue(r.Id, out body);
                 var intro = MarkdownRenderer.IntroParagraphs(body, 2);
                 (int Small, int Full)? widths = thumbs is not null && thumbs.TryGetValue(r.Id, out var w) ? w : null;
+                var image = icons?.Contains(r.Id) == true ? null : r.Image;
                 return new StoryView
                 {
                     Date = raw.Date,
                     Raw = r,
-                    ImageUrl = widths is null ? r.Image : ThumbUrl(raw.Date, r.Id),
-                    ImageSmallUrl = widths is null ? r.Image : ThumbUrl(raw.Date, r.Id, ThumbnailMaker.SmallWidth),
+                    ImageUrl = widths is null ? image : ThumbUrl(raw.Date, r.Id),
+                    ImageSmallUrl = widths is null ? image : ThumbUrl(raw.Date, r.Id, ThumbnailMaker.SmallWidth),
                     ImageSrcset = widths is { } wd ? Srcset(raw.Date, r.Id, wd) : null,
                     Title = Nonblank(k?.Title) ?? r.Title,
                     Intro = intro,

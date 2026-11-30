@@ -77,18 +77,24 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
         }
     }
 
-    /// <summary>저장해 둔 파일의 실제 폭(파일 머리만 읽는다). 썸네일은 원본보다 키우지 않으므로 이름의 폭(800)보다 작을 수 있다. 읽지 못하면 null.</summary>
-    public static int? ReadWidth(string path)
+    /// <summary>저장해 둔 파일의 실제 크기(파일 머리만 읽는다). 썸네일은 원본보다 키우지 않으므로 이름의 폭(800)보다 작을 수 있다. 읽지 못하면 null.</summary>
+    public static (int Width, int Height)? ReadSize(string path)
     {
         try
         {
             using var codec = SKCodec.Create(path);
-            return codec is { Info.Width: > 0 } ? codec.Info.Width : null;
+            return codec is { Info.Width: > 0, Info.Height: > 0 } ? (codec.Info.Width, codec.Info.Height) : null;
         }
         catch (Exception)
         {
             return null;
         }
+    }
+
+    public static bool LooksLikeIcon(int width, int height)
+    {
+        var (shorter, longer) = (Math.Min(width, height), Math.Max(width, height));
+        return shorter < 200 || (longer <= 512 && longer * 10 <= shorter * 11);
     }
 
     /// <summary>boxWidth×(16:9) 칸을 덮는 크기로 줄여 WebP로 압축한다. 원본이 그보다 작아 줄일 필요가 없거나 압축하지 못하면 null.</summary>

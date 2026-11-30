@@ -123,17 +123,21 @@ public sealed class EditionStore(PaperOptions options, GradientLibrary gradients
         // 원본 크기 파일과 썸네일이 둘 다 있는 기사만 압축해 둔 이미지를 쓴다. srcset에 적을 실제 폭은 파일 머리에서 읽는다.
         var names = thumbFiles.Select(Path.GetFileName).ToHashSet();
         var thumbWidths = new Dictionary<long, (int Small, int Full)>();
+        var icons = new HashSet<long>();
         foreach (var id in raw.Stories.Select(s => s.Id))
         {
             if (!names.Contains(PaperOptions.ThumbFileName(id))
                 || !names.Contains(PaperOptions.ThumbFileName(id, ThumbnailMaker.SmallWidth)))
                 continue;
-            if (ThumbnailMaker.ReadWidth(options.ThumbPath(date, id, ThumbnailMaker.SmallWidth)) is { } small
-                && ThumbnailMaker.ReadWidth(options.ThumbPath(date, id)) is { } full)
-                thumbWidths.TryAdd(id, (small, full));
+            if (ThumbnailMaker.ReadSize(options.ThumbPath(date, id)) is not { } full)
+                continue;
+            if (ThumbnailMaker.LooksLikeIcon(full.Width, full.Height))
+                icons.Add(id);
+            else if (ThumbnailMaker.ReadSize(options.ThumbPath(date, id, ThumbnailMaker.SmallWidth)) is { } small)
+                thumbWidths.TryAdd(id, (small.Width, full.Width));
         }
 
-        var view = EditionBuilder.Build(raw, ko, bodyById, thumbWidths);
+        var view = EditionBuilder.Build(raw, ko, bodyById, thumbWidths, icons);
         gradients.Assign(view.All);
         _cache[date] = new CacheEntry(rawStamp, koStamp, bodies, thumbs, view);
         return view;
