@@ -57,10 +57,10 @@ header.compact .tools svg{width:20px;height:20px}
 .empty{padding:96px 0;text-align:center;color:var(--muted);line-height:1.9}
 
 /* 1면 톱 */
-.top{display:grid;grid-template-columns:minmax(0,1fr) 328px;padding-bottom:28px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) 328px;padding:24px 0 28px}
 .lead{padding-right:30px;border-right:1px solid var(--line)}
-.side{padding-left:30px;padding-top:24px}
-.hero h1{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1.35;margin:24px 0 18px}
+.side{padding-left:30px}
+.hero h1{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1.35;margin:0 0 18px}
 .hero-body{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr);gap:24px}
 .thumb.hero-graphic{aspect-ratio:16/9}
 .lede{font-size:15px;line-height:1.7;color:var(--sub)}
@@ -81,8 +81,7 @@ header.compact .tools svg{width:20px;height:20px}
    og 이미지가 있으면 그 위를 덮는다. og 이미지를 불러오지 못하면 패널이 드러난다.
    isolation은 og 이미지(z-index:1)가 .linkbox 제목 링크의 덮개 위로 올라오지 않게 한다. */
 .thumb{position:relative;isolation:isolate;display:block;aspect-ratio:16/9;background:var(--ph) center/cover no-repeat;overflow:hidden}
-.thumb img{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover;transition:transform .4s}
-.linkbox:hover .thumb img{transform:scale(1.03)}
+.thumb img{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover}
 
 .meta{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:1px;font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.5}
 .meta a{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
@@ -91,9 +90,9 @@ header.compact .tools svg{width:20px;height:20px}
 
 /* 섹션 공통 */
 .band{border-top:3px solid var(--rule);padding:26px 0 30px}
-.sec-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:18px}
+.sec-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 16px;margin-bottom:18px}
 .sec-head h2{font-size:23px;font-weight:800;letter-spacing:-.03em}
-.sec-head .meta{margin:0}
+.sec-head .meta{margin:0;white-space:nowrap}
 .sec-head a.more{font-size:13px;color:var(--muted)}
 .sec-head a.more::after{content:" ›"}
 
@@ -149,12 +148,14 @@ header.compact .tools svg{width:20px;height:20px}
 .fulllist h3{font-size:16px;font-weight:600;line-height:1.45;letter-spacing:-.02em}
 .fulllist .en{font-size:13px;color:var(--muted);margin-top:3px;line-height:1.45}
 .fulllist .meta{margin-top:4px;font-size:12px}
+.headlines li:last-child,.briefs li:last-child,.ranking li:last-child,.fulllist li:last-child,
+.fulllist li:nth-last-child(2):nth-child(odd){border-bottom:0}
 
 /* 지난 호 */
 .archive{border-top:0}
 .archive ol{border-top:1px solid var(--line)}
 .archive li{display:flex;align-items:baseline;gap:20px;padding:16px 0;border-bottom:1px solid var(--line)}
-.archive .date{flex:none;font-weight:800;font-size:18px}
+.archive .date{flex:none;font-weight:800;font-size:18px;font-variant-numeric:tabular-nums}
 .archive .headline{flex:1;min-width:0;font-size:15.5px;color:var(--sub)}
 .archive .badge{flex:none;font-size:12px;color:var(--muted);border:1px solid var(--line);padding:2px 8px}
 
@@ -168,7 +169,6 @@ header.compact .tools svg{width:20px;height:20px}
 .search-form button{flex:none;display:grid;place-items:center;width:44px;height:44px;margin-right:-10px;padding:0;border:0;background:none;color:var(--fg);cursor:pointer;transition:opacity .2s}
 .search-form button:hover{opacity:.7}
 .search-form button svg{width:26px;height:26px}
-.search-hint{font-size:15px;line-height:1.7;color:var(--sub)}
 .search .sec-head{margin-bottom:0;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .search .sec-head .count{margin-left:6px;font-size:16px;font-weight:600;color:var(--muted)}
 .search-note{padding:14px 0;border-bottom:1px solid var(--line);font-size:14.5px;line-height:1.6;color:var(--sub)}
@@ -182,9 +182,6 @@ header.compact .tools svg{width:20px;height:20px}
 .results .snippet{margin-top:8px;font-size:14.5px;line-height:1.65;color:var(--sub);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 mark{background:var(--hl);color:var(--fg);font-weight:700;padding:0 1px;border-radius:2px}
 .search-empty{padding:48px 0;text-align:center;color:var(--muted)}
-.related-head{padding:14px 0;border-bottom:1px solid var(--line);font-size:19px;font-weight:800;letter-spacing:-.03em}
-.results + .related-head{margin-top:36px}
-.related-head .count{margin-left:6px;font-size:15px;font-weight:600;color:var(--muted)}
 .pager{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;margin-top:28px;font-size:14.5px}
 .pager a,.pager strong{min-width:36px;padding:6px 8px;text-align:center}
 .pager strong{background:var(--fg);color:var(--bg)}
@@ -195,8 +192,9 @@ mark{background:var(--hl);color:var(--fg);font-weight:700;padding:0 1px;border-r
 footer{border-top:3px solid var(--rule);padding:26px 0 48px;font-size:13px;line-height:1.7;color:var(--muted)}
 footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)}
 .edition-date{margin-bottom:8px;font-size:13px;color:var(--sub)}
-.repo-link{margin-top:6px}
+.repo-link{display:flex;flex-wrap:wrap;column-gap:14px;margin-top:6px}
 .repo-link a{color:var(--fg);font-weight:600}
+.repo-link .visits{display:inline-flex;gap:4px;font-variant-numeric:tabular-nums}
 .edition-nav{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:12px;font-size:14px;font-weight:600;color:var(--fg)}
 .edition-nav .to-top{margin-left:auto}
 
@@ -208,6 +206,7 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .band-3 .col-c{grid-column:1/-1;padding:28px 0 0;margin-top:28px;border-top:1px solid var(--line)}
   .briefs{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
   .briefs li:nth-child(2){padding-top:0}
+  .briefs li:nth-last-child(2):nth-child(odd){border-bottom:0}
   .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 /* 오른쪽 칸(328px)이 남아 있는 좁은 데스크톱에서는 2–3위 글 칸이 110–200px까지 줄어 제목·메타가 여러 줄로 꺾인다.
@@ -236,7 +235,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   header.compact .logo{font-size:22px}
   header.compact .masthead{padding:14px 0 13px}
   .gnb a[href="/editions"]{display:none}
-  .hero h1{font-size:27px;margin:22px 0 16px}
+  .top{padding-top:22px}
+  .hero h1{font-size:27px;margin:0 0 16px}
   .hero-body,.subs,.textlist,.fulllist,.briefs{grid-template-columns:minmax(0,1fr)}
   .sub{grid-template-columns:128px minmax(0,1fr);gap:14px}
   .card{grid-template-columns:128px minmax(0,1fr);column-gap:14px}
@@ -247,6 +247,7 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .band-3 .col-a:empty{display:none}
   .band-3 .col-b{padding:0}
   .briefs li:nth-child(2){padding-top:16px}
+  .briefs li:nth-last-child(2):nth-child(odd),.fulllist li:nth-last-child(2):nth-child(odd){border-bottom:1px solid var(--line)}
   .side,.split>.aside{grid-template-columns:minmax(0,1fr)}
   .aside .box+.box{margin-top:34px}
   .grid4{gap:20px 16px}
@@ -262,7 +263,6 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .results h3{font-size:16.5px}
   .results .snippet{font-size:14px}
   .search .sec-head h2{font-size:20px}
-  .related-head{font-size:17px}
 }
 
 /* 중간 페이지: 요약(또는 HN 본문 번역)과 번역 댓글.
@@ -319,6 +319,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .comment-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;color:var(--muted);margin-bottom:6px}
 .comment-meta .by{font-weight:700;color:var(--sub)}
 .comment-meta a{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.comment-meta :is(a,.toggle){position:relative}
+.comment-meta :is(a,.toggle)::after{content:"";position:absolute;inset:-12px -5px -6px}
 /* HN처럼 [–]를 누르면 댓글을 접는다. 접힌 댓글은 메타 줄만 남기고, 딸린 답글은 스크립트가 hidden으로 숨긴다. */
 .comment-meta .toggle{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;transition:opacity .2s}
 .comment-meta .toggle:hover{opacity:.7}
@@ -353,4 +355,5 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
    본문(최대 684px)을 가운데에 두고 오른쪽 목록은 본문 아래로 내린다. */
 @media (max-width:1311px){
   .story-page{grid-template-columns:minmax(0,684px);grid-template-areas:"head" "main" "right"}
+  .story-right{margin-top:14px;padding-top:26px;border-top:3px solid var(--rule)}
 }

@@ -5,12 +5,13 @@ using HnPaper.Web.Services;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.WebEncoders;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 
 // CLI: `dotnet run -- collect`, `collect-items <yyyy-MM-dd>`, `collect-thumbs <yyyy-MM-dd>`, `collect-fill <yyyy-MM-dd>`,
-// `reuse <yyyy-MM-dd>`, `merge-comments <yyyy-MM-dd> <id>`, `validate [yyyy-MM-dd] [id ...]`,
-// `semantic-check`, `semantic-index`, `semantic-search <검색어 ...>`
-if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "reuse" or "merge-comments" or "validate"
-    or "semantic-check" or "semantic-index" or "semantic-search")
+// `reuse <yyyy-MM-dd>`, `merge-comments <yyyy-MM-dd> <id>`, `validate [yyyy-MM-dd] [id ...]`
+if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "reuse" or "merge-comments" or "validate")
     return await Cli.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -22,12 +23,22 @@ builder.Services.AddSingleton<GradientLibrary>();
 builder.Services.AddSingleton<OgImageMaker>();
 builder.Services.AddSingleton<SiteUrl>();
 builder.Services.AddSingleton<SearchIndex>();
-builder.Services.AddSingleton(sp => new SemanticIndex(
-    sp.GetRequiredService<PaperOptions>(),
-    sp.GetRequiredService<EditionStore>(),
-    sp.GetRequiredService<ILogger<SemanticIndex>>(),
-    builder.Configuration["Paper:EmbeddingModel"]));
-builder.Services.AddHostedService(sp => sp.GetRequiredService<SemanticIndex>());
+builder.Services.AddSingleton<SiteAnalytics>();
+
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(r => r.AddService(builder.Configuration["Paper:ServiceName"] is { Length: > 0 } name ? name : "hn-paper"))
+        .WithMetrics(m => m
+            .AddMeter(SiteAnalytics.MeterName, "Microsoft.AspNetCore.Hosting", "System.Runtime")
+            .AddOtlpExporter((exporter, reader) =>
+            {
+                exporter.Endpoint = new Uri(builder.Configuration["Paper:OtlpEndpoint"] is { Length: > 0 } endpoint ? endpoint : "http://127.0.0.1:4319/v1/metrics");
+                exporter.Protocol = OtlpExportProtocol.HttpProtobuf;
+                reader.TemporalityPreference = MetricReaderTemporalityPreference.Delta;
+                reader.PeriodicExportingMetricReaderOptions.ExportIntervalMilliseconds = 60_000;
+            }));
+}
 
 // 한글을 &#xAC70; 같은 엔티티로 바꾸지 않고 그대로 출력한다(HTML이 크게 줄어든다). HTML 특수문자는 그대로 인코딩된다.
 builder.Services.Configure<WebEncoderOptions>(o => o.TextEncoderSettings = new TextEncoderSettings(UnicodeRanges.All));
@@ -70,6 +81,11 @@ app.UseStaticFiles(new StaticFileOptions
     RequestPath = "/thumbs",
     OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=2592000",
 });
+var analytics = app.Services.GetRequiredService<SiteAnalytics>();
+if (!app.Environment.IsDevelopment())
+{
+    app.Use((http, next) => analytics.TrackAsync(http, next));
+}
 app.UseRouting();
 app.MapRazorPages();
 
@@ -86,6 +102,8 @@ app.MapMethods("/{date}/{id:long}/og.jpg", [HttpMethods.Get, HttpMethods.Head], 
     http.Response.Headers.CacheControl = v == key ? "public, max-age=31536000, immutable" : "public, max-age=3600";
     return Results.File(og.GetOrCreate(story, key), "image/jpeg");
 });
+
+app.MapPost("/b", analytics.BeaconAsync);
 
 // 검색엔진용 sitemap.xml과 그 위치를 알리는 robots.txt. 주소는 SiteUrl(Paper:SiteUrl)로 적는다.
 app.MapGet("/sitemap.xml", (HttpContext http, EditionStore store, SiteUrl site) =>

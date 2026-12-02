@@ -86,7 +86,7 @@ public sealed class EditionView
             var date = at.ToString("yyyy년 M월 d일 dddd", Korean);
             return Day is null
                 ? $"{date} · {at.ToString("tt h시", Korean)} 기준"
-                : $"{date} · {DateOnly.ParseExact(Day, "yyyy-MM-dd").ToString("M월 d일", Korean)} HN 1면";
+                : date;
         }
     }
 }

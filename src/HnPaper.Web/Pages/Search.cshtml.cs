@@ -20,7 +20,11 @@ public sealed class SearchModel(SearchIndex index) : PageModel
         Query = SearchIndex.Clean(q);
         Recent = sort == "recent";
         if (Query.Length > 0)
+        {
             Results = index.Search(Query, Recent, p, PageSize);
+            if (p <= 1 && !Recent)
+                HttpContext.Items[SiteAnalytics.SearchItem] = (Query, Results.Total);
+        }
     }
 
     /// <summary>같은 검색어로 다른 쪽이나 다른 정렬을 보는 주소.</summary>
