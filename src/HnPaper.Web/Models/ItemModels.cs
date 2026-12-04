@@ -5,7 +5,10 @@ namespace HnPaper.Web.Models;
 /// </summary>
 /// <param name="TotalComments">HN에 달린 전체 댓글 수. Comments는 그중 앞에서부터 최대 N개.</param>
 /// <param name="Text">Ask HN·Show HN 같은 HN 본문 글의 전문(마크다운). 외부 링크 기사는 null.</param>
-public sealed record RawItem(long Id, int TotalComments, string? Text, IReadOnlyList<RawComment> Comments);
+/// <param name="OtherThreads">화면에 싣거나 번역하지 않고 hn-paper-article이 "HN 반응"을 쓸 때만 읽는다. 2026-12-04호까지의 수집본에는 없다.</param>
+public sealed record RawItem(long Id, int TotalComments, string? Text, IReadOnlyList<RawComment> Comments, IReadOnlyList<RawThread>? OtherThreads = null);
+
+public sealed record RawThread(long Id, string By, int Replies, string Text);
 
 /// <param name="Parent">부모 아이템 id. 최상위 댓글이면 기사 id.</param>
 /// <param name="Depth">0이 최상위 댓글.</param>

@@ -138,7 +138,7 @@ public sealed class EditionStore(PaperOptions options, GradientLibrary gradients
         }
 
         var view = EditionBuilder.Build(raw, ko, bodyById, thumbWidths, icons);
-        gradients.Assign(view.All);
+        gradients.Assign(view);
         _cache[date] = new CacheEntry(rawStamp, koStamp, bodies, thumbs, view);
         return view;
     }

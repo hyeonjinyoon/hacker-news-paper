@@ -37,7 +37,6 @@ public sealed class StoryModel(EditionStore store) : PageModel
         Prev = index > 0 ? edition.All[index - 1] : null;
         Next = index + 1 < edition.All.Count ? edition.All[index + 1] : null;
         Item = store.LoadItem(edition, Story);
-        HttpContext.Items[SiteAnalytics.TitleItem] = Story.Title;
         return Page();
     }
 }

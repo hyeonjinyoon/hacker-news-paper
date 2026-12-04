@@ -8,6 +8,8 @@ namespace HnPaper.Web.Services;
 ///   collect-items yyyy-MM-dd [--comments N]  이미 수집한 호의 기사별 댓글만 다시 수집
 ///   collect-thumbs yyyy-MM-dd               이미 수집한 호의 대표 이미지만 WebP로 압축해 저장
 ///   collect-fill yyyy-MM-dd [--comments N]   이미 수집한 호에서 싣지 않는 글과 중복 글을 빼고, 모자란 자리를 그 호의 HN 과거 1면 글로 채움
+///   recollect yyyy-MM-dd [--dry-run] [--comments N]
+///                                         이미 수집한 호의 HN 과거 1면을 지금 다시 읽어 상위 30개와 순위를 바꿈(--dry-run은 바뀔 것만 출력)
 ///   reuse yyyy-MM-dd                        이미 번역한 기사의 제목·본문과 지금 수집본에 있는 댓글의 번역을 이 호로 가져옴
 ///   merge-comments yyyy-MM-dd id            새로 번역한 댓글({id}.comments.new.json)을 댓글 번역본에 합침
 ///   validate [yyyy-MM-dd] [id ...] [--part body|comments]
@@ -27,6 +29,7 @@ public static class Cli
             "collect-items" => await CollectItemsAsync(options, args),
             "collect-thumbs" => await CollectThumbsAsync(options, args),
             "collect-fill" => await CollectFillAsync(options, args),
+            "recollect" => await RecollectAsync(options, args),
             "reuse" => Reuse(options, args),
             "merge-comments" => MergeComments(options, args),
             _ => Validate(options, args),
@@ -44,8 +47,10 @@ public static class Cli
         PaperJson.Write(path, edition);
 
         var itemsDir = Path.Combine(Path.GetDirectoryName(path)!, edition.Date);
-        var items = await collector.CollectItemsAsync(edition, CommentLimit(args),
+        var totals = await collector.CollectItemsAsync(edition, CommentLimit(args),
             id => Path.Combine(itemsDir, id + ".json"), CancellationToken.None);
+        edition = HnCollector.WithCommentTotals(edition, totals);
+        PaperJson.Write(path, edition);
 
         // 시험 수집(--out)일 때는 data/img를 건드리지 않는다.
         var thumbs = Option(args, "--out") is null
@@ -54,7 +59,7 @@ public static class Cli
 
         var images = edition.Stories.Count(s => s.Image is not null);
         var descriptions = edition.Stories.Count(s => s.Description is not null);
-        Console.WriteLine($"수집 완료: {edition.Date} · {edition.Stories.Count}개 (이미지 {images}, WebP 이미지 {thumbs.Made}, 설명 {descriptions}, 기사별 댓글 파일 {items}, 브라우저로 다시 연 원문 {browser.Opened}, HN 본문 링크에서 찾은 이미지 {collector.FromTextLinks}, [dupe]로 뺀 글 {collector.Dupes.Count})");
+        Console.WriteLine($"수집 완료: {edition.Date} · {edition.Stories.Count}개 (이미지 {images}, WebP 이미지 {thumbs.Made}, 설명 {descriptions}, 기사별 댓글 파일 {totals.Count}, 브라우저로 다시 연 원문 {browser.Opened}, HN 본문 링크에서 찾은 이미지 {collector.FromTextLinks}, [dupe]로 뺀 글 {collector.Dupes.Count})");
         Console.WriteLine(path);
         return 0;
     }
@@ -70,10 +75,11 @@ public static class Cli
 
         var edition = PaperJson.Read<RawEdition>(options.RawPath(date))!;
         using var http = HnCollector.CreateHttpClient();
-        var items = await new HnCollector(http).CollectItemsAsync(edition, CommentLimit(args),
+        var totals = await new HnCollector(http).CollectItemsAsync(edition, CommentLimit(args),
             id => options.RawItemPath(date, id), CancellationToken.None);
-        Console.WriteLine($"기사별 댓글 수집 완료: {date} · {items}/{edition.Stories.Count}개");
-        return items == edition.Stories.Count ? 0 : 1;
+        PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(edition, totals));
+        Console.WriteLine($"기사별 댓글 수집 완료: {date} · {totals.Count}/{edition.Stories.Count}개");
+        return totals.Count == edition.Stories.Count ? 0 : 1;
     }
 
     private static async Task<int> CollectThumbsAsync(PaperOptions options, string[] args)
@@ -110,18 +116,62 @@ public static class Cli
 
         // 새로 넣은 기사만 댓글과 대표 이미지를 모은다. 이미 번역한 기사의 댓글 수집본은 건드리지 않는다.
         var addedOnly = edition with { Stories = added };
-        var items = await collector.CollectItemsAsync(addedOnly, CommentLimit(args),
+        var totals = await collector.CollectItemsAsync(addedOnly, CommentLimit(args),
             id => options.RawItemPath(date, id), CancellationToken.None);
+        PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(filled, totals));
         var thumbs = await new ThumbnailMaker(http, options).MakeAllAsync(addedOnly, CancellationToken.None);
 
         var keptIds = filled.Stories.Select(s => s.Id).ToHashSet();
         var removed = edition.Stories.Where(s => !keptIds.Contains(s.Id)).ToList();
         foreach (var story in removed)
-            Console.WriteLine($"뺌: {story.Rank}위 {story.Id} {story.Title} ({(story.Excluded ? $"{story.Type}, {story.By}, {story.Points?.ToString() ?? "-"}포인트" : collector.Dupes.Contains(story.Id) ? "HN [dupe] 표시" : "앞 순위 글과 같은 원문")})");
-        Console.WriteLine($"보충 완료: {date} · {removed.Count}개 뺌, {added.Count}개 추가 (WebP 이미지 {thumbs.Made}, 기사별 댓글 파일 {items})");
+            Console.WriteLine($"뺌: {story.Rank}위 {story.Id} {story.Title} ({(story.Excluded ? $"{story.Type}, {story.By}, {story.Points?.ToString() ?? "-"}포인트" : collector.Dupes.Contains(story.Id) ? "HN [dupe] 표시" : "앞 순위 글과 같은 원문이나 같은 사이트·제목")})");
+        Console.WriteLine($"보충 완료: {date} · {removed.Count}개 뺌, {added.Count}개 추가 (WebP 이미지 {thumbs.Made}, 기사별 댓글 파일 {totals.Count})");
         foreach (var story in added)
             Console.WriteLine($"{story.Rank}위 {story.Id} {story.Title}");
         return 0;
+    }
+
+    private static async Task<int> RecollectAsync(PaperOptions options, string[] args)
+    {
+        var date = args.Length > 1 ? args[1] : null;
+        if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
+        {
+            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: recollect 2026-10-04");
+            return 2;
+        }
+
+        var edition = PaperJson.Read<RawEdition>(options.RawPath(date))!;
+        var dryRun = args.Contains("--dry-run");
+        using var http = HnCollector.CreateHttpClient();
+        await using var browser = new BrowserFetcher();
+        var collector = new HnCollector(http, dryRun ? null : browser);
+        var (recollected, added) = await collector.RecollectAsync(edition, StoryCount, CancellationToken.None);
+
+        var oldById = edition.Stories.ToDictionary(s => s.Id);
+        var newIds = recollected.Stories.Select(s => s.Id).ToHashSet();
+        var removed = edition.Stories.Where(s => !newIds.Contains(s.Id)).ToList();
+        var kept = recollected.Stories.Where(s => oldById.ContainsKey(s.Id)).ToList();
+        Console.WriteLine($"다시 수집{(dryRun ? "(미리보기)" : "")}: {date} ({recollected.Day} UTC 목록) · 그대로 {kept.Count}개(같은 순위 {kept.Count(s => oldById[s.Id].Rank == s.Rank)}), 빠짐 {removed.Count}개, 새로 {added.Count}개");
+        foreach (var story in removed)
+            Console.WriteLine($"빠짐: {story.Rank}위 {story.Id} {story.Title}");
+        foreach (var story in added)
+            Console.WriteLine($"새로: {story.Rank}위 {story.Id} {story.Title}");
+        foreach (var story in kept.Where(s => oldById[s.Id].Rank != s.Rank))
+            Console.WriteLine($"순위: {oldById[story.Id].Rank}위 → {story.Rank}위 {story.Id} {story.Title}");
+        foreach (var story in kept.Where(s => oldById[s.Id].Title != s.Title))
+            Console.WriteLine($"제목 바뀜: {story.Rank}위 {story.Id} {oldById[story.Id].Title} → {story.Title}");
+        if (dryRun)
+            return 0;
+
+        PaperJson.Write(options.RawPath(date), recollected);
+        // 남은 기사의 댓글 수집본은 그대로 둔다. 이미 번역한 댓글과 맞춰 있고, 다시 받으면 순서가 바뀐 댓글을 모두 다시 번역해야 한다.
+        var addedOnly = recollected with { Stories = added };
+        var totals = await collector.CollectItemsAsync(addedOnly, CommentLimit(args),
+            id => options.RawItemPath(date, id), CancellationToken.None);
+        PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(recollected, totals));
+        var thumbs = await new ThumbnailMaker(http, options).MakeAllAsync(addedOnly, CancellationToken.None);
+        Console.WriteLine($"저장: {options.RawPath(date)} (새 기사의 WebP 이미지 {thumbs.Made}, 기사별 댓글 파일 {totals.Count}/{added.Count}, 브라우저로 다시 연 원문 {browser.Opened})");
+        return totals.Count == added.Count ? 0 : 1;
     }
 
     private static int Reuse(PaperOptions options, string[] args)

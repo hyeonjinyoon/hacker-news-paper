@@ -72,6 +72,10 @@ public sealed class EditionView
     /// <summary>31위부터: 고정 자리를 넘친 기사</summary>
     public List<StoryView> More { get; } = [];
 
+    // 1면에서 대표 이미지나 패널을 그리는 자리. Index.cshtml에서 _HeroVisual·_Thumb를 쓰는 자리와 맞춰야 한다.
+    public IEnumerable<StoryView> Pictured =>
+        new[] { Hero }.Concat(Subs).Concat(Side).Append(Photo).Concat(GridA).Concat(GridB).OfType<StoryView>();
+
     public IEnumerable<StoryView> ByPoints =>
         All.Where(s => s.Raw.Points > 0).OrderByDescending(s => s.Raw.Points).Take(10);
 

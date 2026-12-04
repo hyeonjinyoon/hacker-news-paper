@@ -5,6 +5,14 @@
 # 로그: ~/.local/hn-paper/logs/
 set -euo pipefail
 
+# 맥미니에서는 부팅 데몬(com.d9.boot-web)이 ~/.local/hn-paper/run-tmux.sh로 tmux 세션 auto-hn-paper(-L svc)를 띄워
+# GUI 로그인 없이 사이트를 유지한다. 에이전트까지 설치하면 GUI 로그인 때 두 번째 인스턴스가 .build/site를 지우고
+# 5080을 다투므로 설치하지 않는다.
+if [ -f "$HOME/.local/hn-paper/run-tmux.sh" ]; then
+  echo "이 맥은 tmux 세션 auto-hn-paper(~/.local/hn-paper/run-tmux.sh)로 사이트를 띄우므로 LaunchAgent는 설치하지 않습니다." >&2
+  exit 1
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"

@@ -14,13 +14,21 @@ public static partial class SummaryLint
     public const string AuthorHeading = "작성자 설명";
     public const string ReactionHeading = "HN 반응";
     /// <summary>원문을 읽지 못한 기사는 이 문장을 넣고, 왜 중요한가·핵심 내용을 생략할 수 있다.</summary>
+    // 맥미니의 ~/.local/hn-paper-watch/unread.sh(매일 07:00 텔레그램 알림)가 기사 페이지에서 이 문장을 찾으므로 바꾸면 거기도 고친다.
     public const string UnreadableMarker = "원문을 읽지 못했습니다";
 
     private const int MinCommentsForReaction = 5;
+    // 댓글이 많아도 HN 반응의 하한은 2보다 올리지 않는다. OtherThreads가 없는 예전 수집본으로 쓴 본문(2026-12-04호까지 1,950편 모두 2개)이 오류가 된다.
+    private const int ManyComments = 50;
+    private const int VeryManyComments = 200;
+    private const int MaxReactionSentences = 2;
+    private const int MaxReactionSentence = 80;
     private const int MaxIntro = 220;
-    private const int SoftMaxSummary = 1100;
-    private const int MaxSummary = 1500;
+    private const int SoftMaxSummary = 1300;
+    private const int MaxSummary = 1700;
     private const int MaxBullet = 100;
+    private const int MaxFootnotes = 5;
+    private const int MaxFootnote = 200;
 
     private static readonly string[] HeadingOrder = [WhyHeading, PointsHeading, AuthorHeading, ReactionHeading];
 
@@ -44,16 +52,23 @@ public static partial class SummaryLint
                 errors.Add($"{label}: 도입 문단이 {doc.IntroLength}자입니다(최대 {MaxIntro}자, 2문장 안팎).");
             RequireSection(doc, label, WhyHeading, 1, 3, errors);
             RequireSection(doc, label, PointsHeading, 3, 5, errors);
-            if (body.Length > MaxSummary)
-                errors.Add($"{label}: 요약이 {body.Length}자입니다(최대 {MaxSummary}자, 목표 500~1,000자).");
-            else if (body.Length > SoftMaxSummary)
-                warnings.Add($"{label}: 요약이 {body.Length}자입니다(목표 500~1,000자).");
+            // 각주까지 세면 긴 기사에서 에이전트가 필요한 각주를 뺀다(2026-12-04호 1위: 본문 1,190자에 각주 4개를 달자 1,785자).
+            var length = FootnoteRef().Replace(FootnoteLine().Replace(body, ""), "").TrimEnd().Length;
+            if (length > MaxSummary)
+                errors.Add($"{label}: 요약이 {length}자입니다(최대 {MaxSummary}자, 목표 500~1,200자, 각주는 세지 않음).");
+            else if (length > SoftMaxSummary)
+                warnings.Add($"{label}: 요약이 {length}자입니다(목표 500~1,200자, 각주는 세지 않음).");
         }
 
         // 3. HN 반응: 댓글이 어느 정도 있으면 반드시 넣는다.
         var comments = raw?.Comments.Count(c => !c.Deleted) ?? 0;
         if (comments >= MinCommentsForReaction)
-            RequireSection(doc, label, ReactionHeading, 1, 2, errors);
+        {
+            var total = Math.Max(raw!.TotalComments, comments);
+            RequireSection(doc, label, ReactionHeading,
+                total >= ManyComments ? 2 : 1,
+                total >= VeryManyComments ? 4 : total >= ManyComments ? 3 : 2, errors);
+        }
 
         // 4. 소제목은 정해진 것만, 정해진 순서로
         var known = doc.Sections.Select(s => s.Heading).Where(h => HeadingOrder.Contains(h)).ToList();
@@ -63,9 +78,19 @@ public static partial class SummaryLint
             warnings.Add($"{label}: 틀에 없는 소제목입니다: ### {unknown}");
 
         // 5. 글머리표는 한 문장으로 짧게
-        var longBullets = doc.Sections.SelectMany(s => s.Bullets).Where(b => b.Length > MaxBullet).ToList();
+        var longBullets = doc.Sections.Where(s => s.Heading != ReactionHeading).SelectMany(s => s.Bullets).Where(b => b.Length > MaxBullet).ToList();
         if (longBullets.Count > 0)
             warnings.Add($"{label}: {MaxBullet}자가 넘는 글머리표가 {longBullets.Count}개 있습니다(예: {Clip(longBullets[0])}).");
+        if (doc.Sections.FirstOrDefault(s => s.Heading == ReactionHeading) is { } reaction)
+        {
+            var bullets = reaction.Bullets.Select(b => SentenceSplit().Split(b)).ToList();
+            var crowded = bullets.Count(sentences => sentences.Length > MaxReactionSentences);
+            if (crowded > 0)
+                warnings.Add($"{label}: ### {ReactionHeading}에 문장이 {MaxReactionSentences}개를 넘는 글머리표가 {crowded}개 있습니다(쟁점 하나에 주장 한 문장, 반론 한 문장까지).");
+            var longSentences = bullets.SelectMany(sentences => sentences).Where(s => s.Length > MaxReactionSentence).ToList();
+            if (longSentences.Count > 0)
+                warnings.Add($"{label}: ### {ReactionHeading}에 {MaxReactionSentence}자가 넘는 문장이 {longSentences.Count}개 있습니다. 주장과 반론을 한 문장에 묶지 말고 두 문장으로 나눕니다(예: {Clip(longSentences[0])}).");
+        }
 
         // 6. 합니다체
         var plain = doc.Sentences.Where(s => PlainEnding().IsMatch(s)).ToList();
@@ -75,6 +100,22 @@ public static partial class SummaryLint
         // 7. 굵게는 한 줄 요약에만
         if (doc.BoldLines > 0)
             errors.Add($"{label}: 한 줄 요약 밖에 굵게(**)를 쓴 줄이 {doc.BoldLines}개 있습니다. 굵게는 한 줄 요약에만 씁니다.");
+
+        // 8. 각주: 내용이 없는 표시는 화면에 "[^1]" 글자 그대로 나오고, 표시가 없는 내용은 렌더러가 말없이 버린다.
+        var undefined = doc.FootnoteRefs.Where(r => !doc.Footnotes.ContainsKey(r)).Distinct().ToList();
+        if (undefined.Count > 0)
+            errors.Add($"{label}: 본문 끝에 내용이 없는 각주 표시가 있습니다: {string.Join(", ", undefined.Select(r => $"[^{r}]"))}");
+        var unused = doc.Footnotes.Keys.Where(k => !doc.FootnoteRefs.Contains(k)).ToList();
+        if (unused.Count > 0)
+            errors.Add($"{label}: 본문에 표시가 없는 각주 내용이 있습니다: {string.Join(", ", unused.Select(k => $"[^{k}]:"))}");
+        // 한 줄 요약은 1면에 글자 그대로 실리고, HN 본문 글에서는 각주 내용과 따로 그려져 표시가 풀리지 않는다.
+        if (doc.OneLinerHasFootnote)
+            errors.Add($"{label}: 한 줄 요약에는 각주를 달지 않습니다.");
+        if (doc.Footnotes.Count > MaxFootnotes)
+            warnings.Add($"{label}: 각주가 {doc.Footnotes.Count}개입니다(최대 {MaxFootnotes}개).");
+        var longFootnotes = doc.Footnotes.Values.Where(f => f.Length > MaxFootnote).ToList();
+        if (longFootnotes.Count > 0)
+            warnings.Add($"{label}: {MaxFootnote}자가 넘는 각주가 {longFootnotes.Count}개 있습니다(예: {Clip(longFootnotes[0])}).");
     }
 
     private static void RequireSection(Doc doc, string label, string heading, int min, int max, List<string> errors)
@@ -88,7 +129,8 @@ public static partial class SummaryLint
 
     private sealed record Section(string Heading, List<string> Bullets);
 
-    private sealed record Doc(string? OneLiner, int IntroLength, List<Section> Sections, List<string> Sentences, int BoldLines);
+    private sealed record Doc(string? OneLiner, int IntroLength, List<Section> Sections, List<string> Sentences, int BoldLines,
+        Dictionary<string, string> Footnotes, List<string> FootnoteRefs, bool OneLinerHasFootnote);
 
     /// <summary>스킬이 쓰는 단순한 마크다운(굵은 첫 줄, 문단, ### 소제목, - 글머리표, 코드 블록, 인용)을 줄 단위로 읽는다.</summary>
     private static Doc Parse(string body)
@@ -98,6 +140,9 @@ public static partial class SummaryLint
         var sections = new List<Section>();
         var sentences = new List<string>();
         var boldLines = 0;
+        var footnotes = new Dictionary<string, string>();
+        var footnoteRefs = new List<string>();
+        var oneLinerHasFootnote = false;
         var inCode = false;
         var sawFirst = false;
 
@@ -112,9 +157,21 @@ public static partial class SummaryLint
             if (inCode || line.Length == 0)
                 continue;
 
+            var definition = FootnoteDefinition().Match(line);
+            if (definition.Success)
+            {
+                var note = definition.Groups[2].Value.Trim();
+                footnotes[definition.Groups[1].Value] = note;
+                AddSentences(StripMarks(note), sentences);
+                continue;
+            }
+            var refs = FootnoteRef().Matches(line).Select(m => m.Groups[1].Value).ToList();
+            footnoteRefs.AddRange(refs);
+
             if (!sawFirst)
             {
                 sawFirst = true;
+                oneLinerHasFootnote = refs.Count > 0;
                 var bold = OneLinerPattern().Match(line);
                 if (bold.Success)
                 {
@@ -143,7 +200,7 @@ public static partial class SummaryLint
             AddSentences(StripMarks(text), sentences);
         }
 
-        return new Doc(oneLiner, introLength, sections, sentences, boldLines);
+        return new Doc(oneLiner, introLength, sections, sentences, boldLines, footnotes, footnoteRefs, oneLinerHasFootnote);
     }
 
     private static void AddSentences(string text, List<string> sentences)
@@ -156,7 +213,7 @@ public static partial class SummaryLint
         }
     }
 
-    private static string StripMarks(string text) => text.Replace("**", "").Replace("`", "");
+    private static string StripMarks(string text) => FootnoteRef().Replace(text, "").Replace("**", "").Replace("`", "");
 
     private static string Clip(string text) => text.Length <= 40 ? text : text[..40] + "…";
 
@@ -165,6 +222,15 @@ public static partial class SummaryLint
 
     [GeneratedRegex(@"^(?:[-*]|\d+\.)\s+(.*)$")]
     private static partial Regex BulletPattern();
+
+    [GeneratedRegex(@"^\[\^([^\]\s]+)\]:\s*(.*)$")]
+    private static partial Regex FootnoteDefinition();
+
+    [GeneratedRegex(@"\[\^([^\]\s]+)\]")]
+    private static partial Regex FootnoteRef();
+
+    [GeneratedRegex(@"^[ \t]*\[\^[^\]\s]+\]:.*\r?\n?", RegexOptions.Multiline)]
+    private static partial Regex FootnoteLine();
 
     [GeneratedRegex(@"(?<=[.!?])\s+")]
     private static partial Regex SentenceSplit();

@@ -67,13 +67,15 @@
 <link rel="apple-touch-icon" href="~/apple-touch-icon.png" asp-append-version="true">
 <meta name="apple-mobile-web-app-title" content="HN paper">
 <link rel="stylesheet" href="~/css/paper.css" asp-append-version="true">
+<environment exclude="Development">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3037861365818038" crossorigin="anonymous"></script>
+</environment>
 </head>
 <body>
 <div class="wrap">
 <header class="@(ViewData["CompactHeader"] is true ? "compact" : null)">
   <div class="util">
     <nav aria-label="바로가기">
-      <a href="/editions">지난 호</a>
       <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News</a>
       <a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">GitHub</a>
     </nav>
@@ -146,13 +148,7 @@ isSupported().then(ok => ok && getAnalytics(app));
 (() => {
   const send = data => navigator.sendBeacon?.('/b', new Blob([JSON.stringify(data)], { type: 'application/json' }));
   const path = location.pathname;
-  try {
-    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-    if (localStorage.getItem('hnp_env') !== day) {
-      localStorage.setItem('hnp_env', day);
-      send({ t: 'env', path, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language });
-    }
-  } catch { }
+  send({ t: 'view', path, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, wd: navigator.webdriver === true, ref: document.referrer.slice(0, 500) });
   document.addEventListener('click', e => {
     const a = e.target.closest?.('a[href]');
     if (!a) return;

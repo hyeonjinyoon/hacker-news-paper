@@ -15,7 +15,6 @@
   --ph:#1e1e1e;--hl:#3a3a3a;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--fg);
   font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,system-ui,Roboto,"Helvetica Neue","Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
   -webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
@@ -234,7 +233,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .logo{font-size:30px}
   header.compact .logo{font-size:22px}
   header.compact .masthead{padding:14px 0 13px}
-  .gnb a[href="/editions"]{display:none}
+  /* 휴대폰에서는 주요뉴스가 메뉴 바로 아래에 보이므로 빼고, 남은 네 개가 375px 폭에 한 줄로 들어가게 한다 */
+  .gnb a[href$="#top"]{display:none}
   .top{padding-top:22px}
   .hero h1{font-size:27px;margin:0 0 16px}
   .hero-body,.subs,.textlist,.fulllist,.briefs{grid-template-columns:minmax(0,1fr)}
@@ -287,8 +287,9 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .thumb.article-visual.no-image{aspect-ratio:5/1;margin:0 0 32px}
 .article-visual.natural{margin:0 0 32px;text-align:center}
 .article-visual.natural img{display:inline-block;vertical-align:top;max-width:100%;height:auto;max-height:440px;object-fit:cover}
-.article-text h2,.comments h2{font-size:22px;font-weight:700;letter-spacing:-.02em}
-.article-text h2{margin-bottom:16px}
+.article-text h2,.comments h2{font-weight:700;letter-spacing:-.02em}
+.comments h2{font-size:20px}
+.article-text h2{font-size:22px;margin-bottom:16px}
 .article-text .notice{margin:0 0 14px}
 /* 요약 첫 문단(굵은 한 줄 요약)만 크게 쓴다. HN 본문 글의 "본문"(.full)은 첫 문단도 본문 크기로 둔다. */
 .article-text .md:not(.full)>p:first-child{font-size:20px;line-height:1.6}
@@ -298,11 +299,33 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .md h1,.md h2,.md h3,.md h4{font-size:19px;font-weight:700;letter-spacing:-.02em;margin-top:30px}
 .md ul,.md ol{padding-left:22px;list-style:revert}
 .md li+li{margin-top:4px}
+.article-text .md li+li{margin-top:10px}
+.article-text .md p,.article-text .md li{text-wrap:pretty}
 .md a{text-decoration:underline;text-underline-offset:3px}
 .md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--ph);padding:1px 5px;border-radius:3px}
 .md pre{background:var(--ph);padding:12px 14px;overflow-x:auto;border-radius:4px;line-height:1.55}
 .md pre code{background:none;padding:0}
 .md blockquote{margin-left:0;border-left:3px solid var(--line);padding-left:12px;color:var(--sub)}
+/* sup의 줄 높이를 0으로 두지 않으면 각주가 있는 줄만 줄 간격이 벌어진다. */
+.md a.footnote-ref{text-decoration:none;color:var(--sub);padding:0 1px;scroll-margin-top:30vh}
+.md .footnote-ref sup{font-size:.68em;line-height:0;letter-spacing:0}
+.md .footnote-ref sup::before{content:"["}
+.md .footnote-ref sup::after{content:"]"}
+.md .footnotes{margin-top:30px;padding-top:14px;border-top:1px solid var(--line);font-size:14px;line-height:1.6;letter-spacing:-.2px;color:var(--sub)}
+.md .footnotes hr{display:none}
+.md .footnotes ol{list-style:none;padding-left:0}
+.md .footnotes li p{padding-left:2em;text-indent:-2em}
+.article-text .md .footnotes li+li{margin-top:4px}
+.md .footnotes li{scroll-margin-top:30vh}
+.md .footnotes li:target{color:var(--fg)}
+.md a.footnote-back-ref{text-decoration:none;margin-right:6px;color:var(--muted)}
+.fn-tip{position:absolute;z-index:20;max-width:min(400px,calc(100vw - 16px));padding:12px 15px;background:var(--bg);color:var(--fg);
+  border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.14);font-size:16px;line-height:1.65;letter-spacing:-.2px;pointer-events:none}
+.fn-tip p{margin:0}
+.fn-tip p+p{margin-top:6px}
+.fn-tip::after{content:"";position:absolute;left:var(--arrow,50%);bottom:-6px;width:10px;height:10px;margin-left:-5px;background:var(--bg);
+  border:solid var(--line);border-width:0 1px 1px 0;transform:rotate(45deg)}
+.fn-tip.below::after{bottom:auto;top:-6px;border-width:1px 0 0 1px}
 
 /* 본문 끝의 원문 링크: Slack 링크 미리보기처럼 왼쪽 띠 + 사이트 · 원제 · 설명 */
 .unfurl{margin-top:40px;padding:2px 0 2px 16px}
@@ -345,6 +368,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .md{font-size:16px;line-height:1.75;letter-spacing:-.2px}
   .md>*+*{margin-top:16px}
   .md h1,.md h2,.md h3,.md h4{font-size:17px;margin-top:28px}
+  .article-text .md li+li{margin-top:8px}
+  .fn-tip{font-size:15px}
   .comment .md{font-size:15px;line-height:1.7}
   .comment{margin-left:calc(min(var(--depth), 6) * 12px);padding-left:10px}
   .story-nav{grid-template-columns:1fr 1fr}

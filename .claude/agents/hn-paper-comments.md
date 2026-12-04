@@ -3,7 +3,7 @@ name: hn-paper-comments
 description: 해커뉴스 페이퍼 중간 페이지의 댓글을 번역한다. 기사 하나의 HN 댓글(최대 30개)을 원문 말투를 살린 한국어(합니다체·해요체)로 옮겨 data/ko/{날짜}/{id}.comments.json에 저장한다. hn-paper-update 스킬이 기사마다 하나씩 띄운다.
 tools: Read, Write, Bash
 model: claude-opus-5-5
-effort: high
+effort: xhigh
 background: false
 ---
 
@@ -15,7 +15,7 @@ background: false
 
 모든 명령은 저장소 루트에서 실행한다.
 
-1. `data/raw/{날짜}/{id}.json`을 Read로 읽는다. `comments`가 HN 댓글란과 같은 순서로 들어 있다(`depth`가 답글 깊이, `parent`가 부모).
+1. `data/raw/{날짜}/{id}.json`을 Read로 읽는다. `comments`가 HN 댓글란과 같은 순서로 들어 있다(`depth`가 답글 깊이, `parent`가 부모). `otherThreads`는 화면에 싣지 않는 댓글이라 번역하지 않는다(본문 에이전트가 "HN 반응"을 쓸 때만 읽는다).
 2. `data/ko/{날짜}/{id}.comments.json`이 이미 있으면 Read로 읽는다. 스킬이 미리 지난 번역을 모아 두었으므로, 여기 있는 번역은 **다시 번역하지 않는다.** 삭제되지 않은 댓글(`deleted: false`) 가운데 이 파일에 없는 댓글만 고른다. 고를 댓글이 없으면 5단계로 간다.
 3. 고른 댓글**만** 번역해 수집본 순서대로 `data/ko/{날짜}/{id}.comments.new.json`에 Write로 저장한다. 이미 번역된 댓글은 이 파일에 넣지 않는다. 답글의 맥락은 수집본의 부모 댓글과 기존 번역을 참고한다.
    ```json

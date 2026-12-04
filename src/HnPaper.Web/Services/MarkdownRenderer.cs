@@ -1,4 +1,5 @@
 using Markdig;
+using Markdig.Extensions.Footnotes;
 using Markdig.Renderers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
@@ -18,12 +19,24 @@ public static class MarkdownRenderer
         .UseAutoLinks()
         .Build();
 
-    public static IHtmlContent Render(string? markdown)
+    // 각주([^1])는 우리가 쓴 본문에만 켠다. 댓글에 켜면 남이 쓴 [^…] 꼴이 각주로 바뀐다.
+    // 출력의 클래스(footnote-ref, footnotes, footnote-back-ref)와 id(fnref:n, fn:n)를 paper.css와 Story.cshtml의 말풍선 스크립트가 찾는다.
+    private static readonly MarkdownPipeline BodyPipeline = new MarkdownPipelineBuilder()
+        .DisableHtml()
+        .UseAutoLinks()
+        .UseFootnotes()
+        .Build();
+
+    public static IHtmlContent Render(string? markdown) => Render(markdown, Pipeline);
+
+    public static IHtmlContent RenderBody(string? markdown) => Render(markdown, BodyPipeline);
+
+    private static IHtmlContent Render(string? markdown, MarkdownPipeline pipeline)
     {
         if (string.IsNullOrWhiteSpace(markdown))
             return HtmlString.Empty;
 
-        var document = Markdown.Parse(markdown, Pipeline);
+        var document = Markdown.Parse(markdown, pipeline);
         foreach (var link in document.Descendants<LinkInline>())
         {
             link.IsImage = false;
@@ -38,12 +51,47 @@ public static class MarkdownRenderer
             AddExternalAttributes(link);
         }
 
+        MoveFootnoteBackLinksToFront(document);
+
         using var writer = new StringWriter();
         var renderer = new HtmlRenderer(writer);
-        Pipeline.Setup(renderer);
+        pipeline.Setup(renderer);
+        renderer.ObjectRenderers.ReplaceOrAdd<HtmlFootnoteLinkRenderer>(new FootnoteLinkRenderer());
         renderer.Render(document);
         writer.Flush();
         return new HtmlString(writer.ToString());
+    }
+
+    private static void MoveFootnoteBackLinksToFront(MarkdownDocument document)
+    {
+        foreach (var footnote in document.Descendants<Footnote>().ToList())
+        {
+            var backLinks = footnote.Descendants<FootnoteLink>().Where(l => l.IsBackLink).ToList();
+            if (backLinks.Count == 0 || footnote.OfType<ParagraphBlock>().FirstOrDefault()?.Inline is not { } first)
+                continue;
+
+            foreach (var link in backLinks)
+                link.Remove();
+            var head = first.FirstChild;
+            foreach (var link in backLinks)
+            {
+                if (head is null)
+                    first.AppendChild(link);
+                else
+                    head.InsertBefore(link);
+            }
+        }
+    }
+
+    private sealed class FootnoteLinkRenderer : HtmlObjectRenderer<FootnoteLink>
+    {
+        protected override void Write(HtmlRenderer renderer, FootnoteLink link)
+        {
+            var order = link.Footnote.Order;
+            renderer.Write(link.IsBackLink
+                ? $"<a href=\"#fnref:{link.Index}\" class=\"footnote-back-ref\">[{order}]</a>"
+                : $"<a id=\"fnref:{link.Index}\" href=\"#fn:{order}\" class=\"footnote-ref\"><sup>{order}</sup></a>");
+        }
     }
 
     /// <summary>
@@ -55,9 +103,10 @@ public static class MarkdownRenderer
             return [];
 
         var paragraphs = new List<string>();
-        foreach (var block in Markdown.Parse(markdown, Pipeline))
+        // 본문과 같은 문법으로 읽어야 도입 문단의 각주 표시([^1])가 글자로 남지 않고 빠진다.
+        foreach (var block in Markdown.Parse(markdown, BodyPipeline))
         {
-            if (block is HeadingBlock || paragraphs.Count >= max)
+            if (block is HeadingBlock or FootnoteGroup || paragraphs.Count >= max)
                 break;
             if (block is ParagraphBlock { Inline: { } inline })
             {
@@ -78,7 +127,7 @@ public static class MarkdownRenderer
         if (string.IsNullOrWhiteSpace(markdown))
             yield break;
 
-        foreach (var block in Markdown.Parse(markdown, Pipeline).Descendants<LeafBlock>())
+        foreach (var block in Markdown.Parse(markdown, BodyPipeline).Descendants<LeafBlock>())
         {
             var text = block switch
             {

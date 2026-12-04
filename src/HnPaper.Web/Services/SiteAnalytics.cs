@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
@@ -13,31 +14,38 @@ namespace HnPaper.Web.Services;
 public sealed partial class SiteAnalytics : IDisposable
 {
     public const string MeterName = "HnPaper.Web";
-    public const string TitleItem = "analytics.title";
     public const string SearchItem = "analytics.search";
 
     private const int WeekDays = 7;
     private const string CookieName = "hnp_vid";
     private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
+    // Grafana 대시보드(~/.local/grafana/hn-paper.build.py)가 이 속성으로 내 기기 몫을 뺀다. 이름·값을 바꾸면 거기도 바꿔야 한다.
+    private static readonly KeyValuePair<string, object?> SelfTag = new("visitor.self", "1");
 
+    private readonly EditionStore _store;
     private readonly byte[] _salt;
+    private readonly string _ownerKey;
+    private volatile FrozenSet<string> _owners;
     private readonly SqliteConnection _db;
     private readonly Lock _gate = new();
     private long _version;
-    private (string Today, long Version, int Daily, int Weekly) _counts = ("", -1, 0, 0);
+    private (string Today, long Version, int Daily, int Weekly, int SelfDaily, int SelfWeekly) _counts = ("", -1, 0, 0, 0, 0);
 
     private readonly Meter _meter = new(MeterName);
     private readonly Counter<long> _visitors;
     private readonly Counter<long> _pageViews;
+    private readonly Counter<long> _pageVisitors;
     private readonly Counter<long> _crawls;
     private readonly Counter<long> _searches;
     private readonly Counter<long> _notFound;
     private readonly Counter<long> _clicks;
     private readonly Counter<long> _depth;
     private readonly Counter<long> _env;
+    private readonly Counter<long> _unverified;
 
-    public SiteAnalytics(PaperOptions options, IConfiguration configuration)
+    public SiteAnalytics(PaperOptions options, EditionStore store, IConfiguration configuration)
     {
+        _store = store;
         var directory = configuration["Paper:AnalyticsDirectory"] is { Length: > 0 } configured
             ? Path.GetFullPath(configured)
             : Path.Combine(options.DataDirectory, "visits");
@@ -45,28 +53,49 @@ public sealed partial class SiteAnalytics : IDisposable
 
         var saltPath = Path.Combine(directory, ".salt");
         if (!File.Exists(saltPath))
-        {
-            File.WriteAllBytes(saltPath, RandomNumberGenerator.GetBytes(32));
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(saltPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+            WritePrivate(saltPath, RandomNumberGenerator.GetBytes(32));
         _salt = File.ReadAllBytes(saltPath);
+
+        var keyPath = Path.Combine(directory, ".owner-key");
+        if (!File.Exists(keyPath))
+            WritePrivate(keyPath, Encoding.ASCII.GetBytes(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16))));
+        _ownerKey = File.ReadAllText(keyPath).Trim();
 
         _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(directory, "visits.db") }.ToString());
         _db.Open();
         CreateSchema();
         ImportTextFiles(directory);
+        _owners = LoadOwners();
 
         _visitors = _meter.CreateCounter<long>("hnpaper.visitors", "{visitor}", "그날 처음 온 방문자(순 방문자)");
         _pageViews = _meter.CreateCounter<long>("hnpaper.page.views", "{view}", "사람이 연 페이지");
+        _pageVisitors = _meter.CreateCounter<long>("hnpaper.page.visitors", "{visitor}", "그날 그 페이지를 처음 연 방문자");
         _crawls = _meter.CreateCounter<long>("hnpaper.crawler.requests", "{request}", "검색엔진·봇 요청");
         _searches = _meter.CreateCounter<long>("hnpaper.search.queries", "{query}", "사이트 안 검색");
         _notFound = _meter.CreateCounter<long>("hnpaper.not_found", "{request}", "404 응답");
         _clicks = _meter.CreateCounter<long>("hnpaper.outbound.clicks", "{click}", "바깥 링크 클릭");
         _depth = _meter.CreateCounter<long>("hnpaper.read.depth", "{page}", "기사 페이지를 떠날 때까지 내려 본 정도(%)");
         _env = _meter.CreateCounter<long>("hnpaper.visitors.env", "{visitor}", "방문자의 브라우저 시간대·언어(하루 한 번)");
-        _meter.CreateObservableGauge("hnpaper.visitors.today", () => (long)VisitorCounts().Today, "{visitor}", "오늘 순 방문자");
-        _meter.CreateObservableGauge("hnpaper.visitors.week", () => (long)VisitorCounts().Week, "{visitor}", "최근 7일 순 방문자");
+        _unverified = _meter.CreateCounter<long>("hnpaper.unverified.renders", "{view}", "자바스크립트 확인 전 브라우저 요청");
+        _meter.CreateObservableGauge<long>("hnpaper.visitors.today", () => { var c = Counts(); return Split(c.Daily, c.SelfDaily); }, "{visitor}", "오늘 순 방문자");
+        _meter.CreateObservableGauge<long>("hnpaper.visitors.week", () => { var c = Counts(); return Split(c.Weekly, c.SelfWeekly); }, "{visitor}", "최근 7일 순 방문자");
+    }
+
+    private static void WritePrivate(string path, byte[] bytes)
+    {
+        File.WriteAllBytes(path, bytes);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
+    // 내 기기 몫을 따로 보내 대시보드가 빼거나 더할 수 있게 한다. 둘을 더하면 사이트에 보이는 수와 같다.
+    private static Measurement<long>[] Split(int all, int self) => [new(all - self), new(self, SelfTag)];
+
+    private static TagList Mark(TagList tags, bool self)
+    {
+        if (self)
+            tags.Add(SelfTag);
+        return tags;
     }
 
     public void Dispose()
@@ -84,7 +113,7 @@ public sealed partial class SiteAnalytics : IDisposable
     public async Task TrackAsync(HttpContext http, RequestDelegate next)
     {
         var address = PublicAddress(http);
-        if (address is null || http.Request.Path.StartsWithSegments("/b"))
+        if (address is null || http.Request.Path.StartsWithSegments("/b") || http.Request.Path.StartsWithSegments("/me"))
         {
             await next(http);
             return;
@@ -93,19 +122,14 @@ public sealed partial class SiteAnalytics : IDisposable
         var agent = http.Request.Headers.UserAgent.ToString();
         var person = IsPerson(agent);
         var id = person && HttpMethods.IsGet(http.Request.Method) ? Identify(http, address, agent) : null;
+        // 쿠키가 남지 않는 브라우저(Playwright MCP --isolated 등)도 IP·UA가 등록 때와 같으면 첫 요청부터 내 기기로 본다.
+        var self = person && (id is not null ? _owners.Contains(id) : IsSelf(http.Request));
         if (id is not null)
         {
             http.Response.OnStarting(() =>
             {
                 if (IsPage(http.Response))
-                    http.Response.Cookies.Append(CookieName, id, new CookieOptions
-                    {
-                        MaxAge = CookieLifetime,
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Lax,
-                        IsEssential = true,
-                    });
+                    SetVisitorCookie(http.Response, id);
                 return Task.CompletedTask;
             });
         }
@@ -117,15 +141,12 @@ public sealed partial class SiteAnalytics : IDisposable
         try
         {
             if (!person)
-                RecordCrawl(CrawlerName(agent), status, PageType(path));
+                RecordCrawl(CrawlerName(agent), status, PageType(path), self: false);
             if (status == StatusCodes.Status404NotFound)
-                RecordNotFound(path, bot: !person);
-            if (id is not null && IsPage(http.Response))
-            {
-                RecordView(http, id, path, agent);
-                if (http.Items[SearchItem] is (string query, int results))
-                    RecordSearch(query, results);
-            }
+                RecordNotFound(path, bot: !person, self);
+            if (id is not null && IsPage(http.Response) && RecordView(http, id, path, agent, self)
+                && http.Items[SearchItem] is (string query, int results))
+                RecordSearch(query, results, self);
         }
         catch (SqliteException)
         {
@@ -156,21 +177,26 @@ public sealed partial class SiteAnalytics : IDisposable
         if (beacon?.Path is not { } path || path.Length > 200 || PageType(path) is "other")
             return StatusCodes.Status400BadRequest;
 
+        var self = IsSelf(http.Request);
         try
         {
             switch (beacon.T)
             {
                 case "click" when beacon.Kind is "original" or "hn" or "external"
                                   && beacon.Host is { Length: > 0 and <= 100 } host && HostPattern().IsMatch(host):
-                    RecordClick(path, beacon.Kind, host.ToLowerInvariant());
+                    RecordClick(path, beacon.Kind, host.ToLowerInvariant(), self);
                     return StatusCodes.Status204NoContent;
                 case "depth" when beacon.Depth is 0 or 25 or 50 or 75 or 100 && PageType(path) == "story":
-                    RecordDepth(path, beacon.Depth.Value);
+                    RecordDepth(path, beacon.Depth.Value, self);
                     return StatusCodes.Status204NoContent;
-                case "env" when beacon.Tz is { Length: > 0 and <= 40 } tz && TimeZonePattern().IsMatch(tz)
-                                && beacon.Lang is { Length: > 0 and <= 35 } lang && LanguagePattern().IsMatch(lang)
-                                && http.Request.Cookies[CookieName] is { } visitor && IdPattern().IsMatch(visitor):
-                    RecordEnvironment(visitor, tz, lang);
+                case "view" when http.Request.Cookies[CookieName] is { } visitor && IdPattern().IsMatch(visitor)
+                                 && (beacon.Tz is null || (beacon.Tz.Length <= 40 && TimeZonePattern().IsMatch(beacon.Tz)))
+                                 && (beacon.Lang is null || (beacon.Lang.Length <= 35 && LanguagePattern().IsMatch(beacon.Lang)))
+                                 && (beacon.Ref is null || beacon.Ref.Length <= 500):
+                    if (beacon.Wd == true || beacon.Tz is null or "UTC" || beacon.Tz.StartsWith("Etc/", StringComparison.Ordinal))
+                        RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), self);
+                    else
+                        Verify(http, visitor, path, beacon.Tz, beacon.Lang ?? "", beacon.Ref ?? "", self);
                     return StatusCodes.Status204NoContent;
                 default:
                     return StatusCodes.Status400BadRequest;
@@ -182,7 +208,7 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, int? Depth, string? Tz, string? Lang);
+    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, int? Depth, string? Tz, string? Lang, bool? Wd, string? Ref);
     private static readonly JsonSerializerOptions BeaconJson = new() { PropertyNameCaseInsensitive = true };
 
     [GeneratedRegex(@"^[A-Za-z0-9.-]+$")]
@@ -202,6 +228,19 @@ public sealed partial class SiteAnalytics : IDisposable
         return Hash(address + "\n" + agent);
     }
 
+    private bool IsSelf(HttpRequest request) =>
+        request.Cookies[CookieName] is { } id && _owners.Contains(id);
+
+    private static void SetVisitorCookie(HttpResponse response, string id) =>
+        response.Cookies.Append(CookieName, id, new CookieOptions
+        {
+            MaxAge = CookieLifetime,
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Lax,
+            IsEssential = true,
+        });
+
     private static bool IsPage(HttpResponse response) =>
         response.StatusCode == StatusCodes.Status200OK
         && response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true;
@@ -220,6 +259,15 @@ public sealed partial class SiteAnalytics : IDisposable
     private static partial Regex StoryPath();
     [GeneratedRegex(@"^/\d{4}-\d{2}-\d{2}/\d+/og\.jpg$")]
     private static partial Regex OgPath();
+    [GeneratedRegex(@"^/(\d{4}-\d{2}-\d{2})/(\d+)/?$")]
+    private static partial Regex StoryParts();
+
+    private string TitleFor(string path)
+    {
+        if (StoryParts().Match(path) is not { Success: true } match || !long.TryParse(match.Groups[2].Value, out var id))
+            return "";
+        return _store.Load(match.Groups[1].Value)?.All.FirstOrDefault(s => s.Raw.Id == id)?.Title ?? "";
+    }
 
     private static string PageType(string path) => path switch
     {
@@ -247,16 +295,19 @@ public sealed partial class SiteAnalytics : IDisposable
     [GeneratedRegex(@"^[a-z0-9._-]{1,30}$")]
     private static partial Regex UtmPattern();
 
-    private static string Source(HttpRequest request, string agent)
+    private static string Source(HttpRequest request, string agent) =>
+        Source(request.Query["utm_source"].ToString(), request.Headers.Referer.ToString(), request.Host.Host, agent);
+
+    private static string Source(string utmSource, string refererText, string ownHost, string agent)
     {
-        if (request.Query["utm_source"].ToString().ToLowerInvariant() is { Length: > 0 } utm && UtmPattern().IsMatch(utm))
+        if (utmSource.ToLowerInvariant() is { Length: > 0 } utm && UtmPattern().IsMatch(utm))
             return utm;
-        if (!Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer))
+        if (!Uri.TryCreate(refererText, UriKind.Absolute, out var referer))
             return agent.Contains("KAKAOTALK", StringComparison.OrdinalIgnoreCase) ? "kakaotalk" : "direct";
         var host = referer.Host.ToLowerInvariant();
         if (host.StartsWith("www.", StringComparison.Ordinal))
             host = host[4..];
-        if (host == request.Host.Host.ToLowerInvariant() || host.EndsWith("uvucorp.com", StringComparison.Ordinal))
+        if (host == ownHost.ToLowerInvariant() || host.EndsWith("uvucorp.com", StringComparison.Ordinal))
             return "internal";
         foreach (var (suffix, name) in Sources)
         {
@@ -339,17 +390,16 @@ public sealed partial class SiteAnalytics : IDisposable
         return agent.Contains("Mozilla/", StringComparison.Ordinal) ? "other-bot" : "other-client";
     }
 
-    private void RecordView(HttpContext http, string id, string path, string agent)
+    private bool RecordView(HttpContext http, string id, string path, string agent, bool self)
     {
         var request = http.Request;
         var device = Device(agent);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var today = Today();
         var location = IpLocation(request);
-        bool firstToday;
-        var returning = false;
-        string source;
-        string country;
+        var country = Country(request);
+        bool verified, first;
+        (int Days, string First) history = (0, "");
         lock (_gate)
         {
             using (var upsert = Command("""
@@ -357,47 +407,141 @@ public sealed partial class SiteAnalytics : IDisposable
                 VALUES ($day, $visitor, $now, $now, 1, $source, $device, $country,
                         EXISTS (SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day), $region, $regionCode, $city, $ipTz)
                 ON CONFLICT (day, visitor) DO UPDATE SET last_at = excluded.last_at, views = views + 1
-                RETURNING views, revisit, source, country
+                RETURNING verified
                 """, ("$day", today), ("$visitor", id), ("$now", now), ("$source", Source(request, agent)), ("$device", device),
-                ("$country", Country(request)), ("$region", location.Region), ("$regionCode", location.RegionCode),
+                ("$country", country), ("$region", location.Region), ("$regionCode", location.RegionCode),
                 ("$city", location.City), ("$ipTz", location.TimeZone)))
-            using (var row = upsert.ExecuteReader())
-            {
-                row.Read();
-                firstToday = row.GetInt64(0) == 1;
-                returning = !row.IsDBNull(1) && row.GetInt64(1) == 1;
-                source = row.IsDBNull(2) ? "unknown" : row.GetString(2);
-                country = row.IsDBNull(3) ? "unknown" : row.GetString(3);
-            }
-            Execute("""
+                verified = upsert.ExecuteScalar() is long flag && flag == 1;
+            using (var view = Command("""
                 INSERT INTO page_views (day, path, visitor, views) VALUES ($day, $path, $visitor, 1)
                 ON CONFLICT (day, path, visitor) DO UPDATE SET views = views + 1
-                """, ("$day", today), ("$path", Trim(path, 200)), ("$visitor", id));
-            if (firstToday)
-                _version++;
+                RETURNING views
+                """, ("$day", today), ("$path", Trim(path, 200)), ("$visitor", id)))
+                first = view.ExecuteScalar() is long views && views == 1;
+            if (verified)
+                history = History(id);
         }
 
-        var title = http.Items[TitleItem] as string ?? "";
-        _pageViews.Add(1, new("page.type", PageType(path)), new("page.path", Trim(path, 200)), new("page.title", title), new("device", device));
-        if (firstToday)
-            _visitors.Add(1, new TagList
-            {
-                { "source", source }, { "device", device }, { "country", country }, { "visitor.type", returning ? "returning" : "new" },
-                { "region", location.Region }, { "region.code", location.RegionCode }, { "city", location.City },
-            });
+        if (verified)
+            CountPageView(path, device, first, self,
+                new Reader(id, country, location.Region, location.RegionCode, location.City, history.Days, history.First));
+        else
+            _unverified.Add(1, Mark(new TagList { { "country", country }, { "page.type", PageType(path) }, { "device", device } }, self));
+        return verified;
     }
 
-    private void RecordCrawl(string crawler, int status, string pageType)
+    private void Verify(HttpContext http, string visitor, string path, string tz, string lang, string referer, bool self)
+    {
+        var request = http.Request;
+        var agent = request.Headers.UserAgent.ToString();
+        var device = Device(agent);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var today = Today();
+        var location = IpLocation(request);
+        (string Source, string Device, string Country, bool Returning, string Region, string RegionCode, string City)? visit = null;
+        (int Days, string First) history = (0, "");
+        lock (_gate)
+        {
+            const string columns = "source, device, country, revisit, region, region_code, city";
+            using (var update = Command($"""
+                UPDATE visits SET verified = 1, browser_tz = COALESCE(browser_tz, $tz), lang = COALESCE(lang, $lang)
+                WHERE day = $day AND visitor = $visitor AND verified IS NOT 1
+                RETURNING {columns}
+                """, ("$tz", tz), ("$lang", lang), ("$day", today), ("$visitor", visitor)))
+                visit = ReadVisit(update);
+            if (visit is null)
+            {
+                using (var insert = Command($"""
+                    INSERT INTO visits (day, visitor, first_at, last_at, views, source, device, country, revisit, region, region_code, city,
+                                        ip_tz, browser_tz, lang, verified)
+                    VALUES ($day, $visitor, $now, $now, 1, $source, $device, $country,
+                            EXISTS (SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day), $region, $regionCode, $city,
+                            $ipTz, $tz, $lang, 1)
+                    ON CONFLICT (day, visitor) DO NOTHING
+                    RETURNING {columns}
+                    """, ("$day", today), ("$visitor", visitor), ("$now", now), ("$source", Source("", referer, request.Host.Host, agent)),
+                    ("$device", device), ("$country", Country(request)), ("$region", location.Region), ("$regionCode", location.RegionCode),
+                    ("$city", location.City), ("$ipTz", location.TimeZone), ("$tz", tz), ("$lang", lang)))
+                    visit = ReadVisit(insert);
+                if (visit is not null)
+                    Execute("""
+                        INSERT INTO page_views (day, path, visitor, views) VALUES ($day, $path, $visitor, 1)
+                        ON CONFLICT (day, path, visitor) DO NOTHING
+                        """, ("$day", today), ("$path", Trim(path, 200)), ("$visitor", visitor));
+            }
+            if (visit is not null)
+            {
+                _version++;
+                history = History(visitor);
+            }
+        }
+        if (visit is not { } v)
+            return;
+
+        _visitors.Add(1, Mark(new TagList
+        {
+            { "source", v.Source }, { "device", v.Device }, { "country", v.Country }, { "visitor.type", v.Returning ? "returning" : "new" },
+            { "region", v.Region }, { "region.code", v.RegionCode }, { "city", v.City }, { "counting", "js" },
+        }, self));
+        var tzCountry = TimeZoneCountries.GetValueOrDefault(tz, "unknown");
+        var match = v.Country == "unknown" || tzCountry == "unknown" ? "unknown" : v.Country == tzCountry ? "same" : "different";
+        _env.Add(1, Mark(new TagList
+        {
+            { "ip.country", v.Country }, { "tz.country", tzCountry }, { "browser.timezone", tz },
+            { "language", lang.Split('-')[0].ToLowerInvariant() }, { "location.match", match }, { "counting", "js" },
+        }, self));
+        CountPageView(path, v.Device, firstToday: true, self, new Reader(visitor, v.Country, v.Region, v.RegionCode, v.City, history.Days, history.First));
+    }
+
+    // 방문한 날 수는 자바스크립트 확인 전 날도 센다. 재방문 판정(visits.revisit)과 같은 기준이다.
+    private (int Days, string First) History(string visitor)
+    {
+        using var select = Command("SELECT COUNT(*), MIN(day) FROM visits WHERE visitor = $visitor", ("$visitor", visitor));
+        using var row = select.ExecuteReader();
+        row.Read();
+        return (row.GetInt32(0), row.IsDBNull(1) ? "" : row.GetString(1));
+    }
+
+    private static (string, string, string, bool, string, string, string)? ReadVisit(SqliteCommand command)
+    {
+        using var row = command.ExecuteReader();
+        if (!row.Read())
+            return null;
+        string Text(int i) => row.IsDBNull(i) ? "unknown" : row.GetString(i);
+        string Optional(int i) => row.IsDBNull(i) ? "" : row.GetString(i);
+        return (Text(0), Text(1), Text(2), !row.IsDBNull(3) && row.GetInt64(3) == 1, Optional(4), Optional(5), Optional(6));
+    }
+
+    private readonly record struct Reader(string Id, string Country, string Region, string RegionCode, string City, int Days, string First);
+
+    // Grafana "최근에 읽힌 페이지" 표가 visitor.id로 읽은 사람을 가르고, country·region·region.code·city와 visitor.days·visitor.first로
+    // 그 사람의 지역·리텐션을 보인다. visitor.id는 visits.db의 visitor와 같은 값이다.
+    // visitor.id 때문에 속성 조합이 사람 수만큼 늘어난다. OTel SDK는 내보내기 한 번(1분)에 지표당 2000조합을 넘으면 otel.metric.overflow로 묶는다.
+    private void CountPageView(string path, string device, bool firstToday, bool self, Reader reader)
+    {
+        var tags = Mark(new TagList
+        {
+            { "page.type", PageType(path) }, { "page.path", Trim(path, 200) }, { "page.title", TitleFor(path) },
+            { "device", device }, { "visitor.id", reader.Id }, { "visitor.days", reader.Days }, { "visitor.first", reader.First },
+            { "country", reader.Country }, { "region", reader.Region }, { "region.code", reader.RegionCode }, { "city", reader.City },
+            { "counting", "js" },
+        }, self);
+        _pageViews.Add(1, tags);
+        if (firstToday)
+            _pageVisitors.Add(1, tags);
+    }
+
+    private void RecordCrawl(string crawler, int status, string pageType, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO crawls (day, crawler, status, page_type, requests) VALUES ($day, $crawler, $status, $type, 1)
                 ON CONFLICT (day, crawler, status, page_type) DO UPDATE SET requests = requests + 1
                 """, ("$day", Today()), ("$crawler", crawler), ("$status", status), ("$type", pageType));
-        _crawls.Add(1, new("crawler.name", crawler), new("http.response.status_code", status), new("page.type", pageType));
+        _crawls.Add(1, Mark(new TagList { { "crawler.name", crawler }, { "http.response.status_code", status }, { "page.type", pageType } }, self));
     }
 
-    private void RecordNotFound(string path, bool bot)
+    private void RecordNotFound(string path, bool bot, bool self)
     {
         var trimmed = Trim(path, 200);
         lock (_gate)
@@ -405,63 +549,46 @@ public sealed partial class SiteAnalytics : IDisposable
                 INSERT INTO not_found (day, path, bot, hits) VALUES ($day, $path, $bot, 1)
                 ON CONFLICT (day, path, bot) DO UPDATE SET hits = hits + 1
                 """, ("$day", Today()), ("$path", trimmed), ("$bot", bot ? 1 : 0));
-        _notFound.Add(1, new("url.path", trimmed), new("client.kind", bot ? "bot" : "person"));
+        _notFound.Add(1, Mark(new TagList { { "url.path", trimmed }, { "client.kind", bot ? "bot" : "person" } }, self));
     }
 
-    private void RecordSearch(string query, int results)
+    private void RecordSearch(string query, int results, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO searches (day, query, results, count) VALUES ($day, $query, $results, 1)
                 ON CONFLICT (day, query) DO UPDATE SET results = excluded.results, count = count + 1
                 """, ("$day", Today()), ("$query", query), ("$results", results));
-        _searches.Add(1, new("search.query", query), new("search.results", results));
+        _searches.Add(1, Mark(new TagList { { "search.query", query }, { "search.results", results }, { "counting", "js" } }, self));
     }
 
-    private void RecordClick(string path, string kind, string host)
+    private void RecordClick(string path, string kind, string host, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO clicks (day, path, kind, host, count) VALUES ($day, $path, $kind, $host, 1)
                 ON CONFLICT (day, path, kind, host) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$kind", kind), ("$host", host));
-        _clicks.Add(1, new("link.kind", kind), new("link.host", host), new("page.path", path));
+        _clicks.Add(1, Mark(new TagList { { "link.kind", kind }, { "link.host", host }, { "page.path", path } }, self));
     }
 
-    private void RecordDepth(string path, int depth)
+    private void RecordDepth(string path, int depth, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO read_depth (day, path, depth, count) VALUES ($day, $path, $depth, 1)
                 ON CONFLICT (day, path, depth) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$depth", depth));
-        _depth.Add(1, new("page.path", path), new("read.depth", depth));
-    }
-
-    private void RecordEnvironment(string visitor, string tz, string lang)
-    {
-        string ipCountry;
-        lock (_gate)
-        {
-            using var update = Command("""
-                UPDATE visits SET browser_tz = $tz, lang = $lang WHERE day = $day AND visitor = $visitor AND browser_tz IS NULL
-                RETURNING country
-                """, ("$tz", tz), ("$lang", lang), ("$day", Today()), ("$visitor", visitor));
-            var result = update.ExecuteScalar();
-            if (result is null)
-                return;
-            ipCountry = result as string is { Length: > 0 } code ? code : "unknown";
-        }
-        var tzCountry = TimeZoneCountries.GetValueOrDefault(tz, "unknown");
-        var match = ipCountry == "unknown" || tzCountry == "unknown" ? "unknown" : ipCountry == tzCountry ? "same" : "different";
-        _env.Add(1, new TagList
-        {
-            { "ip.country", ipCountry }, { "tz.country", tzCountry }, { "browser.timezone", tz },
-            { "language", lang.Split('-')[0].ToLowerInvariant() }, { "location.match", match },
-        });
+        _depth.Add(1, Mark(new TagList { { "page.path", path }, { "read.depth", depth } }, self));
     }
 
     public (int Today, int Week) VisitorCounts()
+    {
+        var counts = Counts();
+        return (counts.Daily, counts.Weekly);
+    }
+
+    private (string Today, long Version, int Daily, int Weekly, int SelfDaily, int SelfWeekly) Counts()
     {
         var today = Today();
         lock (_gate)
@@ -469,15 +596,67 @@ public sealed partial class SiteAnalytics : IDisposable
             if (_counts.Today != today || _counts.Version != _version)
             {
                 using var count = Command("""
-                    SELECT (SELECT COUNT(*) FROM visits WHERE day = $today),
-                           (SELECT COUNT(DISTINCT visitor) FROM visits WHERE day BETWEEN $from AND $today)
+                    SELECT (SELECT COUNT(*) FROM visits WHERE day = $today AND verified = 1),
+                           (SELECT COUNT(DISTINCT visitor) FROM visits WHERE day BETWEEN $from AND $today AND verified = 1),
+                           (SELECT COUNT(*) FROM visits WHERE day = $today AND verified = 1 AND visitor IN (SELECT visitor FROM owners)),
+                           (SELECT COUNT(DISTINCT visitor) FROM visits WHERE day BETWEEN $from AND $today AND verified = 1
+                                                                            AND visitor IN (SELECT visitor FROM owners))
                     """, ("$today", today), ("$from", Day(today).AddDays(-(WeekDays - 1)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
                 using var row = count.ExecuteReader();
                 row.Read();
-                _counts = (today, _version, row.GetInt32(0), row.GetInt32(1));
+                _counts = (today, _version, row.GetInt32(0), row.GetInt32(1), row.GetInt32(2), row.GetInt32(3));
             }
-            return (_counts.Daily, _counts.Weekly);
+            return _counts;
         }
+    }
+
+    // 내 기기도 기록은 그대로 하고 지표에 표시만 붙인다(빼는 건 대시보드가 한다). 사이트에 보이는 방문자 수는 일부러 내 기기도 센다.
+    public IResult Register(HttpContext http)
+    {
+        var given = Encoding.UTF8.GetBytes(http.Request.Query["key"].ToString());
+        if (_ownerKey.Length == 0 || !CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(_ownerKey)))
+            return Results.NotFound();
+        // 방문자 쿠키는 사이트 도메인에 붙어야 하므로 Cloudflare를 거친 요청만 받는다.
+        if (PublicAddress(http) is not { } address)
+            return Results.Text("news.uvucorp.com 주소로 열어야 등록할 수 있습니다.", "text/plain; charset=utf-8", statusCode: StatusCodes.Status400BadRequest);
+
+        var id = Identify(http, address, http.Request.Headers.UserAgent.ToString());
+        var off = http.Request.Query.ContainsKey("off");
+        lock (_gate)
+        {
+            if (off)
+                Execute("DELETE FROM owners WHERE visitor = $visitor", ("$visitor", id));
+            else
+                Execute("INSERT OR IGNORE INTO owners (visitor, since) VALUES ($visitor, $now)",
+                    ("$visitor", id), ("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            _owners = LoadOwners();
+            _version++;
+        }
+
+        SetVisitorCookie(http.Response, id);
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers["X-Robots-Tag"] = "noindex";
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        var message = off
+            ? "이 브라우저를 내 기기에서 뺐습니다. 이제 이 브라우저의 방문도 대시보드에 나옵니다."
+            : "이 브라우저를 내 기기로 등록했습니다. 방문 기록은 그대로 남고, 대시보드에서만 빠집니다.";
+        return Results.Content($"""
+            <!DOCTYPE html>
+            <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>내 기기</title></head>
+            <body style="font: 16px/1.6 system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem">
+            <p>{message}</p><p style="color: #666">방문자 ID {id}</p><p><a href="/">1면으로</a></p>
+            </body></html>
+            """, "text/html; charset=utf-8");
+    }
+
+    private FrozenSet<string> LoadOwners()
+    {
+        var owners = new List<string>();
+        using var select = Command("SELECT visitor FROM owners");
+        using var row = select.ExecuteReader();
+        while (row.Read())
+            owners.Add(row.GetString(0));
+        return owners.ToFrozenSet(StringComparer.Ordinal);
     }
 
     private void CreateSchema()
@@ -505,6 +684,7 @@ public sealed partial class SiteAnalytics : IDisposable
             CREATE TABLE IF NOT EXISTS read_depth (
                 day TEXT NOT NULL, path TEXT NOT NULL, depth INTEGER NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, depth)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS owners (visitor TEXT NOT NULL PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
             """);
         var columns = new HashSet<string>(StringComparer.Ordinal);
         using (var info = Command("PRAGMA table_info(visits)"))
@@ -517,12 +697,17 @@ public sealed partial class SiteAnalytics : IDisposable
                  {
                      ("source", "TEXT"), ("device", "TEXT"), ("country", "TEXT"), ("revisit", "INTEGER"),
                      ("region", "TEXT"), ("region_code", "TEXT"), ("city", "TEXT"), ("ip_tz", "TEXT"), ("browser_tz", "TEXT"), ("lang", "TEXT"),
+                     ("verified", "INTEGER"),
                  })
         {
             if (!columns.Contains(column))
                 Execute($"ALTER TABLE visits ADD COLUMN {column} {type}");
         }
         Execute("CREATE INDEX IF NOT EXISTS visits_by_visitor ON visits (visitor, day)");
+        Execute("""
+            UPDATE visits SET verified = 1
+            WHERE verified IS NULL AND browser_tz IS NOT NULL AND browser_tz != 'UTC' AND browser_tz NOT LIKE 'Etc/%'
+            """);
     }
 
     private void ImportTextFiles(string directory)

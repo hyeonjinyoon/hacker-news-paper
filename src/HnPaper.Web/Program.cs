@@ -10,8 +10,8 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
 // CLI: `dotnet run -- collect`, `collect-items <yyyy-MM-dd>`, `collect-thumbs <yyyy-MM-dd>`, `collect-fill <yyyy-MM-dd>`,
-// `reuse <yyyy-MM-dd>`, `merge-comments <yyyy-MM-dd> <id>`, `validate [yyyy-MM-dd] [id ...]`
-if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "reuse" or "merge-comments" or "validate")
+// `recollect <yyyy-MM-dd>`, `reuse <yyyy-MM-dd>`, `merge-comments <yyyy-MM-dd> <id>`, `validate [yyyy-MM-dd] [id ...]`
+if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate")
     return await Cli.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -104,6 +104,7 @@ app.MapMethods("/{date}/{id:long}/og.jpg", [HttpMethods.Get, HttpMethods.Head], 
 });
 
 app.MapPost("/b", analytics.BeaconAsync);
+app.MapGet("/me", analytics.Register);
 
 // 검색엔진용 sitemap.xml과 그 위치를 알리는 robots.txt. 주소는 SiteUrl(Paper:SiteUrl)로 적는다.
 app.MapGet("/sitemap.xml", (HttpContext http, EditionStore store, SiteUrl site) =>

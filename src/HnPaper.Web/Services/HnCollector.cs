@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -28,6 +29,10 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
     private const int MaxTextLinks = 3;
     // 같은 댓글에 달린 답글은 앞에서부터 이만큼만 담는다. 최상위 댓글은 전체 개수 제한만 받는다.
     private const int MaxReplies = 3;
+    // 화면에 싣는 댓글은 깊이 우선이라 맨 위 댓글 한두 개와 그 답글로 다 찬다(2026-12-02~04호의 댓글 100개 넘는 기사 65편에서
+    // 30개 안에 든 최상위 댓글은 평균 2.6개). "HN 반응" 요약이 댓글란 전체를 보도록 나머지 최상위 댓글을 이만큼 따로 담는다.
+    private const int MaxOtherThreads = 20;
+    private const int MaxThreadText = 700;
 
     // 사용자 이름까지 붙여야 출처가 구분되는 호스트
     private static readonly HashSet<string> UserHosts = ["github.com", "gitlab.com", "codeberg.org", "medium.com", "x.com", "twitter.com"];
@@ -83,15 +88,28 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
     public async Task<(RawEdition Edition, IReadOnlyList<RawStory> Added)> FillAsync(RawEdition edition, int count, CancellationToken ct)
     {
         var ids = await FrontIdsAsync(edition.Day ?? DaysBefore(edition.Date, 1), ct);
-        var kept = edition.Stories.Where(s => !s.Excluded && !_dupes.Contains(s.Id)).OrderBy(s => s.Rank).DistinctBy(s => UrlKey(s.Url))
+        HashSet<string> seen = [];
+        var kept = edition.Stories.Where(s => !s.Excluded && !_dupes.Contains(s.Id)).OrderBy(s => s.Rank)
+            .Where(s => AddIfNew(seen, s.Url, s.Title))
             .Select((s, i) => s with { Rank = i + 1 }).ToList();
         if (kept.Count >= count)
             return (edition with { Stories = kept }, []);
 
         var known = edition.Stories.Select(s => s.Id).ToHashSet();
-        var added = await FetchStoriesAsync(ids.Where(id => !known.Contains(id)), count - kept.Count, kept.Count + 1,
-            kept.Select(s => UrlKey(s.Url)), ct);
+        var added = await FetchStoriesAsync(ids.Where(id => !known.Contains(id)), count - kept.Count, kept.Count + 1, seen, ct);
         return (edition with { Stories = [.. kept, .. added] }, added);
+    }
+
+    /// <summary>
+    /// 2026-10-26호까지는 과거 1면을 마감 직후에 읽어 그 뒤 굳은 순위와 많이 다르다(data/drift-test).
+    /// CollectedAt은 사이트가 호 날짜 표시에 쓰므로 그대로 둔다.
+    /// </summary>
+    public async Task<(RawEdition Edition, IReadOnlyList<RawStory> Added)> RecollectAsync(RawEdition edition, int count, CancellationToken ct)
+    {
+        var ids = await FrontIdsAsync(edition.Day ?? DaysBefore(edition.Date, 1), ct);
+        var known = edition.Stories.ToDictionary(s => s.Id);
+        var stories = await FetchStoriesAsync(ids, count, 1, [], ct, known);
+        return (edition with { Stories = stories }, stories.Where(s => !known.ContainsKey(s.Id)).ToList());
     }
 
     private static string DaysBefore(string date, int days) =>
@@ -127,12 +145,16 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
         return ids;
     }
 
-    /// <param name="knownUrls">이미 실은 글의 UrlKey. 이 원문을 가리키는 글은 싣지 않는다.</param>
-    private async Task<RawStory[]> FetchStoriesAsync(IEnumerable<long> ids, int count, int firstRank, IEnumerable<string> knownUrls, CancellationToken ct)
+    /// <param name="seen">이미 실은 글의 SameStoryKeys. 이 열쇠와 겹치는 글은 싣지 않고, 새로 실은 글의 열쇠를 더한다.</param>
+    /// <param name="known">
+    /// 그 호에 이미 실었던 글. 원문을 다시 읽지 않고 대표 이미지·설명을 그대로 쓰고 순위·제목·포인트·댓글 수만 바꾼다.
+    /// data/img의 이미지가 그 이미지 주소로 만들어져 있고, 원문이 지금은 바뀌었거나 사라졌을 수 있다.
+    /// </param>
+    private async Task<RawStory[]> FetchStoriesAsync(IEnumerable<long> ids, int count, int firstRank, HashSet<string> seen, CancellationToken ct,
+        IReadOnlyDictionary<long, RawStory>? known = null)
     {
         // 채용 글·구인 스레드·포인트 미달 글·Show HN 글과, 순위가 더 높은 글과 같은 원문을 가리키는 글은 싣지 않고([dupe] 글은 ids에 없다),
         // count개가 찰 때까지 순위대로 더 받아 온다. 순위는 남은 기사끼리 다시 매긴다.
-        var seen = knownUrls.ToHashSet();
         var live = new List<HnItem>();
         foreach (var batch in ids.Chunk(count + Spare))
         {
@@ -141,13 +163,15 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
             live.AddRange(items.OfType<HnItem>().Where(i =>
                 i is { Dead: not true, Deleted: not true, Title: not null }
                 && !RawStory.IsExcluded(i.Type, i.By, i.Score, i.Title)
-                && seen.Add(UrlKey(i.Url ?? HnUrl(i.Id)))));
+                && AddIfNew(seen, i.Url ?? HnUrl(i.Id), i.Title)));
             if (live.Count >= count)
                 break;
         }
 
         using var gate = new SemaphoreSlim(8);
-        return await Task.WhenAll(live.Take(count).Select((item, i) => BuildStoryAsync(item, firstRank + i, gate, ct)));
+        return await Task.WhenAll(live.Take(count).Select((item, i) => known?.GetValueOrDefault(item.Id) is { } old
+            ? Task.FromResult(old with { Rank = firstRank + i, Title = item.Title!, Points = item.Score, Comments = item.Descendants ?? 0 })
+            : BuildStoryAsync(item, firstRank + i, gate, ct)));
     }
 
     private async Task<RawStory> BuildStoryAsync(HnItem item, int rank, SemaphoreSlim gate, CancellationToken ct)
@@ -185,26 +209,34 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
     /// (kids가 표시 순서이므로 깊이 우선 전위 순회)로 앞에서부터 최대 maxComments개를 담는다.
     /// 같은 댓글에 달린 답글은 앞에서부터 MaxReplies개까지만 담는다.
     /// </summary>
-    public async Task<int> CollectItemsAsync(RawEdition edition, int maxComments, Func<long, string> pathFor, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<long, int>> CollectItemsAsync(RawEdition edition, int maxComments, Func<long, string> pathFor, CancellationToken ct)
     {
         using var gate = new SemaphoreSlim(16);
-        var written = 0;
+        var totals = new ConcurrentDictionary<long, int>();
         await Parallel.ForEachAsync(edition.Stories, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (story, token) =>
         {
             var item = await FetchItemAsync(story.Id, gate, token);
             if (item is null)
                 return;
-            var comments = await FetchCommentsAsync(item, maxComments, gate, token);
+            var (comments, otherThreads) = await FetchCommentsAsync(item, maxComments, gate, token);
             var text = item.Text is null ? null : HnHtmlToMarkdown(item.Text);
-            PaperJson.Write(pathFor(story.Id), new RawItem(story.Id, item.Descendants ?? comments.Count, text, comments));
-            Interlocked.Increment(ref written);
+            var total = item.Descendants ?? comments.Count;
+            PaperJson.Write(pathFor(story.Id), new RawItem(story.Id, total, text, comments, otherThreads));
+            totals[story.Id] = total;
         });
-        return written;
+        return totals;
     }
 
-    private async Task<List<RawComment>> FetchCommentsAsync(HnItem story, int max, SemaphoreSlim gate, CancellationToken ct)
+    // 제목란·1면의 댓글 수(RawStory.Comments)는 1면을 읽을 때의 값이라, 댓글을 수집할 때의 수와 어긋난다
+    // (2026-12-04호에서 댓글만 다시 수집하자 30편 중 22편이 달라졌다). 댓글을 수집한 기사는 그때의 수로 맞춘다.
+    public static RawEdition WithCommentTotals(RawEdition edition, IReadOnlyDictionary<long, int> totals) =>
+        edition with { Stories = edition.Stories.Select(s => totals.TryGetValue(s.Id, out var total) ? s with { Comments = total } : s).ToList() };
+
+    private async Task<(List<RawComment> Comments, List<RawThread> OtherThreads)> FetchCommentsAsync(
+        HnItem story, int max, SemaphoreSlim gate, CancellationToken ct)
     {
         var comments = new List<RawComment>();
+        var otherThreads = new List<RawThread>();
 
         async Task WalkAsync(long[]? kids, long parent, int depth)
         {
@@ -214,12 +246,22 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
             var added = 0;
             foreach (var child in children)
             {
-                if (comments.Count >= max || (depth > 0 && added >= MaxReplies))
+                var full = comments.Count >= max;
+                if (depth > 0 && (full || added >= MaxReplies))
                     return;
                 if (child is null || child.Dead == true)
                     continue;
-                // 지워진 댓글은 답글이 있을 때만 자리를 남긴다(HN과 같다).
                 var deleted = child.Deleted == true || child.Text is null;
+                if (full)
+                {
+                    if (otherThreads.Count >= MaxOtherThreads)
+                        return;
+                    if (!deleted)
+                        otherThreads.Add(new RawThread(child.Id, child.By ?? "", child.Kids?.Length ?? 0,
+                            Truncate(HnHtmlToMarkdown(child.Text!), MaxThreadText)));
+                    continue;
+                }
+                // 지워진 댓글은 답글이 있을 때만 자리를 남긴다(HN과 같다).
                 if (deleted && child.Kids is not { Length: > 0 })
                     continue;
                 comments.Add(new RawComment(child.Id, parent, depth, child.By ?? "", child.Time,
@@ -230,7 +272,7 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
         }
 
         await WalkAsync(story.Kids, story.Id, 0);
-        return comments;
+        return (comments, otherThreads);
     }
 
     private async Task<HnItem?> FetchItemAsync(long id, SemaphoreSlim gate, CancellationToken ct)
@@ -427,6 +469,24 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
         var query = string.Join('&', uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Where(p => !TrackingParam().IsMatch(p)));
         return query.Length == 0 ? BareHost(uri) + path : $"{BareHost(uri)}{path}?{query}";
+    }
+
+    // 주소가 달라도 같은 사이트의 같은 제목이면 같은 글로 본다. 2026-12-03 호에서 https://adventofcode.com/ 과
+    // https://adventofcode.com/2026 이 같은 제목(Advent of Code 2026)으로 따로 올라왔는데, HN이 [dupe]를 달지 않았고
+    // 경로가 달라 UrlKey로는 걸러지지 않았다. 사이트는 SiteOf라서 github.com 같은 곳은 사용자가 달라야 다른 사이트다.
+    private static string[] SameStoryKeys(string url, string title)
+    {
+        var site = Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? SiteOf(uri) : url;
+        return [UrlKey(url), $"title:{site} {Collapse(title).ToLowerInvariant()}"];
+    }
+
+    private static bool AddIfNew(HashSet<string> seen, string url, string title)
+    {
+        var keys = SameStoryKeys(url, title);
+        if (keys.Any(seen.Contains))
+            return false;
+        seen.UnionWith(keys);
+        return true;
     }
 
     private static string BareHost(Uri uri) =>

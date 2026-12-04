@@ -40,7 +40,7 @@
           <h2>요약</h2>
           <div class="md">@MarkdownRenderer.Render(split.Lead)</div>
           <h2 class="body-head">본문</h2>
-          <div class="md full">@MarkdownRenderer.Render(split.Body)</div>
+          <div class="md full">@MarkdownRenderer.RenderBody(split.Body)</div>
         }
         else
         {
@@ -55,10 +55,70 @@
           }
           else
           {
-            <div class="md">@MarkdownRenderer.Render(item.Body)</div>
+            <div class="md">@MarkdownRenderer.RenderBody(item.Body)</div>
           }
         }
       </section>
+      <script>
+      // 각주 말풍선을 본문 칸 안에 두면 칸 끝에서 잘리거나 가로 스크롤이 생겨서, body에 하나만 두고 표시 위치로 옮긴다.
+      (() => {
+        const refs = document.querySelectorAll('.article-text .footnote-ref');
+        if (!refs.length) return;
+        const tip = document.createElement('div');
+        tip.id = 'fn-tip';
+        tip.className = 'fn-tip';
+        tip.setAttribute('role', 'tooltip');
+        tip.hidden = true;
+        document.body.append(tip);
+        let shown = null;
+        const hide = () => {
+          tip.hidden = true;
+          shown?.removeAttribute('aria-describedby');
+          shown = null;
+        };
+        const show = ref => {
+          const note = document.getElementById(decodeURIComponent(ref.hash.slice(1)));
+          if (!note) return;
+          const copy = note.cloneNode(true);
+          copy.querySelectorAll('.footnote-back-ref').forEach(a => a.remove());
+          tip.replaceChildren(...copy.childNodes);
+          tip.hidden = false;
+          // 앞서 띄운 자리에 둔 채로 재면 화면 끝까지 남은 폭에 맞춰 줄어든 크기가 나온다.
+          tip.style.left = '0px';
+          tip.style.top = '0px';
+          const gap = 10, edge = 8;
+          const mark = ref.getBoundingClientRect();
+          const box = tip.getBoundingClientRect();
+          const center = mark.left + mark.width / 2;
+          const left = Math.max(edge, Math.min(center - box.width / 2, document.documentElement.clientWidth - box.width - edge));
+          const above = mark.top - box.height - gap >= 0;
+          tip.style.left = `${left + scrollX}px`;
+          tip.style.top = `${(above ? mark.top - box.height - gap : mark.bottom + gap) + scrollY}px`;
+          tip.style.setProperty('--arrow', `${center - left}px`);
+          tip.classList.toggle('below', !above);
+          shown?.removeAttribute('aria-describedby');
+          ref.setAttribute('aria-describedby', tip.id);
+          shown = ref;
+        };
+        refs.forEach(ref => {
+          ref.addEventListener('mouseenter', () => show(ref));
+          ref.addEventListener('mouseleave', hide);
+          // 본문 끝 각주에서 돌아올 때도 브라우저가 표시에 초점을 주므로, 키보드로 옮긴 초점에만 띄운다.
+          ref.addEventListener('focus', () => {
+            if (ref.matches(':focus-visible')) show(ref);
+          });
+          ref.addEventListener('blur', hide);
+          ref.addEventListener('click', hide);
+        });
+        document.addEventListener('click', e => {
+          if (!e.target.closest('.footnote-ref')) hide();
+        });
+        document.addEventListener('keydown', e => {
+          if (e.key === 'Escape') hide();
+        });
+        addEventListener('resize', hide);
+      })();
+      </script>
 
       @* 본문 끝의 원문 링크. Slack이 링크를 펼쳐 보여 주는 미리보기처럼 원문의 사이트·원제·og 설명을 그대로 보여 준다.
          대표 이미지는 본문 위에 이미 있으므로 넣지 않는다. 칸 어디를 눌러도 원문이 열린다.
@@ -80,7 +140,8 @@
     </div>
 
     <section class="comments" id="comments">
-      <div class="sec-head"><h2><a href="@s.HnUrl" target="_blank" rel="noopener" title="Hacker News 댓글 보기">댓글</a></h2><span class="meta">@(item.Comments.Count)개 표시 · 전체 @(item.TotalComments)개</span></div>
+      @* 제목란과 같은 수(s.Raw.Comments)를 쓴다. item은 기사별 파일의 시각으로만 캐시돼서, 1면 수집본만 바뀌면 옛 수가 남는다. *@
+      <div class="sec-head"><h2><a href="@s.HnUrl" target="_blank" rel="noopener" title="Hacker News 댓글 보기">댓글 @((s.Raw.Comments ?? item.TotalComments).ToString("N0"))개</a></h2><span class="meta">@(item.Comments.Count)개 표시</span></div>
       @if (item.Comments.Count == 0)
       {
         <p class="meta">@(item.Collected ? "아직 댓글이 없습니다." : "댓글을 아직 수집하지 않았습니다.")</p>
