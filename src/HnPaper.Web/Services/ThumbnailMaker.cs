@@ -14,11 +14,15 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
     /// <summary>1면 썸네일의 폭. 300px 칸을 레티나 화면에서도 선명하게 채운다.</summary>
     public const int SmallWidth = 800;
     /// <summary>파일 이름에 붙는 형식 버전. 크기·품질 규칙을 바꾸면 올려서 브라우저·CDN에 캐시된 옛 이미지를 피한다.</summary>
-    public const string Version = "v3";
+    public const string Version = "v4";
     // 사진은 84로 충분하지만, 글자·선이 많은 PNG·GIF(슬라이드, 로고, 화면 캡처)는 압축 티가 잘 나서 92로 둔다.
     private const int PhotoQuality = 84;
     private const int GraphicQuality = 92;
     private const int MaxDownloadBytes = 20 * 1024 * 1024;
+    private const int MaxWebpSide = 16383;
+    private const double TransparentShare = 0.01;
+    private static readonly SKColor[] Backings = [new(0xF4, 0xF4, 0xF4), new(0x1E, 0x1E, 0x1E)];
+    private const int WideLogoLength = 600;
 
     public async Task<(int Made, int Skipped)> MakeAllAsync(RawEdition edition, CancellationToken ct)
     {
@@ -37,7 +41,7 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
 
     private async Task<bool> MakeAsync(string date, RawStory story, CancellationToken ct)
     {
-        var bytes = await DownloadAsync(story.Image!, ct);
+        var bytes = await DownloadAsync(story.Image!, ct) ?? ReadOlderVersion(date, story.Id);
         if (bytes is null)
             return false;
 
@@ -47,12 +51,17 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
             using var codec = SKCodec.Create(data);
             if (codec is null)
                 return false;
-            var quality = codec.EncodedFormat is SKEncodedImageFormat.Png or SKEncodedImageFormat.Gif or SKEncodedImageFormat.Bmp
+            using var decoded = SKBitmap.Decode(codec);
+            if (decoded is null || decoded.Width <= 0 || decoded.Height <= 0)
+                return false;
+
+            var icon = LooksLikeIcon(decoded.Width, decoded.Height) && Math.Max(decoded.Width, decoded.Height) < WideLogoLength;
+            var backing = codec.Info.AlphaType == SKAlphaType.Opaque || icon ? null : PickBacking(decoded);
+            using var baked = backing is { } color ? Bake(decoded, color) : null;
+            var original = baked ?? decoded;
+            var quality = baked is not null || codec.EncodedFormat is SKEncodedImageFormat.Png or SKEncodedImageFormat.Gif or SKEncodedImageFormat.Bmp
                 ? GraphicQuality
                 : PhotoQuality;
-            using var original = SKBitmap.Decode(codec);
-            if (original is null || original.Width <= 0 || original.Height <= 0)
-                return false;
 
             using var image = SKImage.FromBitmap(original);
             using var encoded = image.Encode(SKEncodedImageFormat.Webp, quality);
@@ -60,7 +69,7 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
                 return false;
 
             // 원본이 이미 WebP인데 다시 압축해도 작아지지 않으면 화질만 잃으므로 원본을 그대로 둔다.
-            var full = codec.EncodedFormat == SKEncodedImageFormat.Webp && encoded.Size >= bytes.Length
+            var full = baked is null && codec.EncodedFormat == SKEncodedImageFormat.Webp && encoded.Size >= bytes.Length
                 ? bytes
                 : encoded.ToArray();
             // 원본이 썸네일 칸보다 작으면 썸네일도 원본 크기 파일과 같다.
@@ -114,12 +123,83 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
         return data?.ToArray();
     }
 
+    private static SKColor? PickBacking(SKBitmap bitmap)
+    {
+        var scale = Math.Min(1.0, 256.0 / Math.Max(bitmap.Width, bitmap.Height));
+        var info = bitmap.Info.WithSize(Math.Max(1, (int)(bitmap.Width * scale)), Math.Max(1, (int)(bitmap.Height * scale)));
+        using var sample = bitmap.Resize(info, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        if (sample is null)
+            return null;
+
+        var backingLuminance = Array.ConvertAll(Backings, Luminance);
+        var legible = new int[Backings.Length];
+        var transparent = 0;
+        foreach (var pixel in sample.Pixels)
+        {
+            if (pixel.Alpha < 250)
+                transparent++;
+            if (pixel.Alpha < 128)
+                continue;
+            var luminance = Luminance(pixel);
+            for (var i = 0; i < Backings.Length; i++)
+            {
+                var (light, dark) = luminance > backingLuminance[i] ? (luminance, backingLuminance[i]) : (backingLuminance[i], luminance);
+                if ((light + 0.05) / (dark + 0.05) >= 3)
+                    legible[i]++;
+            }
+        }
+        if (transparent < sample.Width * sample.Height * TransparentShare)
+            return null;
+        return legible[1] > legible[0] ? Backings[1] : Backings[0];
+    }
+
+    private static double Luminance(SKColor color)
+    {
+        static double Linear(byte channel)
+        {
+            var c = channel / 255.0;
+            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(color.Red) + 0.7152 * Linear(color.Green) + 0.0722 * Linear(color.Blue);
+    }
+
+    private static SKBitmap Bake(SKBitmap original, SKColor backing)
+    {
+        var fit = Math.Max(original.Width / 0.8, original.Height / 0.6 * 16 / 9);
+        var width = Math.Min(MaxWebpSide, (int)Math.Ceiling(fit));
+        var height = width * 9 / 16;
+        var scale = Math.Min(1.0, width / fit);
+        var drawWidth = Math.Max(1, (int)Math.Round(original.Width * scale));
+        var drawHeight = Math.Max(1, (int)Math.Round(original.Height * scale));
+
+        var baked = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(baked);
+        canvas.Clear(backing);
+        using var image = SKImage.FromBitmap(original);
+        var dest = SKRectI.Create((width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+        canvas.DrawImage(image, dest, new SKSamplingOptions(SKCubicResampler.CatmullRom));
+        return baked;
+    }
+
     /// <summary>다 쓴 뒤에 이름을 바꿔, 사이트가 반쯤 쓴 파일을 읽지 않게 한다.</summary>
     private static void Write(string path, byte[] bytes)
     {
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, bytes);
         File.Move(temp, path, overwrite: true);
+    }
+
+    private byte[]? ReadOlderVersion(string date, long id)
+    {
+        var current = options.ThumbPath(date, id);
+        var dir = Path.GetDirectoryName(current)!;
+        if (!Directory.Exists(dir))
+            return null;
+        var older = Directory.EnumerateFiles(dir, $"{id}-v*.webp")
+            .Where(f => Path.GetFileName(f) != Path.GetFileName(current))
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+        return older is null ? null : File.ReadAllBytes(older);
     }
 
     private async Task<byte[]?> DownloadAsync(string url, CancellationToken ct)
