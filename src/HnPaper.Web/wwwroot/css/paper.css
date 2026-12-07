@@ -2,21 +2,21 @@
    글자는 중요도로만 나눈다: 제목·본문 --fg, 설명·인용 --sub, 메타·날짜·안내 --muted. */
 :root{
   --bg:#fff;--fg:#111;--sub:#5a5a5a;--muted:#767676;--line:#e5e5e5;--rule:#111;
-  --ph:#f4f4f4;--hl:#e6e6e6;
+  --ph:#f4f4f4;--hl:#e6e6e6;--dim:rgba(0,0,0,.16);
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     --bg:#121212;--fg:#ececec;--sub:#c9c9c9;--muted:#9b9b9b;--line:#2c2c2c;--rule:#e6e6e6;
-    --ph:#1e1e1e;--hl:#3a3a3a;
+    --ph:#1e1e1e;--hl:#3a3a3a;--dim:rgba(0,0,0,.45);
   }
 }
 :root[data-theme="dark"]{
   --bg:#121212;--fg:#ececec;--sub:#c9c9c9;--muted:#9b9b9b;--line:#2c2c2c;--rule:#e6e6e6;
-  --ph:#1e1e1e;--hl:#3a3a3a;
+  --ph:#1e1e1e;--hl:#3a3a3a;--dim:rgba(0,0,0,.45);
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
-  font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,system-ui,Roboto,"Helvetica Neue","Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  font-family:-apple-system,BlinkMacSystemFont,"Pretendard Variable",Pretendard,system-ui,Roboto,"Helvetica Neue","Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
   -webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
 /* 마우스를 올리면 색은 그대로 두고 흐리게(70%) 한다. 사진 링크는 흐리게 하지 않고 사진만 살짝 키운다. */
 a{color:inherit;text-decoration:none;transition:opacity .2s}
@@ -27,6 +27,11 @@ a.thumb:hover{opacity:1}
 .linkbox{position:relative}
 .linkbox :is(h1,h3) a::after,.archive .date::after{content:"";position:absolute;inset:0;z-index:1}
 .linkbox .meta a{position:relative;z-index:2}
+html:lang(ja) body{font-family:-apple-system,BlinkMacSystemFont,"Pretendard JP Variable","Pretendard JP","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic",Meiryo,"Noto Sans JP",sans-serif;word-break:normal;line-break:strict}
+html:lang(zh) body{font-family:-apple-system,BlinkMacSystemFont,"Sarasa Gothic SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;word-break:normal}
+/* Sarasa Gothic SC를 받지 못하면 로고가 기기의 간체 글꼴로 그려지는데, 가장 굵어도 600 안팎이라(PingFang SC Semibold) 로고의 800이 가늘게 나온다.
+   로고는 영문뿐이므로 그때는 기기의 영문 글꼴로 그린다. Sarasa Gothic SC는 가장 굵은 것이 700이라 로고도 700으로 그려진다. */
+html:lang(zh) .logo{font-family:-apple-system,BlinkMacSystemFont,"Sarasa Gothic SC","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 h1,h2,h3,h4,p{margin:0}
 ol,ul{margin:0;padding:0;list-style:none}
 code{font-size:.92em;padding:1px 5px;background:var(--ph);border-radius:3px}
@@ -76,10 +81,9 @@ header.compact .tools svg{width:20px;height:20px}
 .card h3{font-size:17px;font-weight:700;line-height:1.42;letter-spacing:-.03em;margin-top:4px}
 
 /* 썸네일 */
-/* 바탕(background-image)에는 그라데이션 패널 이미지가 깔리고(GradientLibrary),
-   og 이미지가 있으면 그 위를 덮는다. og 이미지를 불러오지 못하면 패널이 드러난다.
-   isolation은 og 이미지(z-index:1)가 .linkbox 제목 링크의 덮개 위로 올라오지 않게 한다. */
+/* isolation은 og 이미지(z-index:1)가 .linkbox 제목 링크의 덮개 위로 올라오지 않게 한다. */
 .thumb{position:relative;isolation:isolate;display:block;aspect-ratio:16/9;background:var(--ph) center/cover no-repeat;overflow:hidden}
+.thumb.bare{background-image:var(--panel)}
 .thumb img{position:absolute;inset:0;z-index:1;width:100%;height:100%;object-fit:cover}
 
 .meta{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:1px;font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.5}
@@ -196,6 +200,16 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .repo-link .visits{display:inline-flex;gap:4px;font-variant-numeric:tabular-nums}
 .edition-nav{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:12px;font-size:14px;font-weight:600;color:var(--fg)}
 .edition-nav .to-top{margin-left:auto}
+.foot-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+.lang{position:relative;flex:none;font-weight:600}
+.lang summary{display:flex;align-items:center;list-style:none;cursor:pointer;user-select:none;transition:opacity .2s}
+.lang summary::-webkit-details-marker{display:none}
+.lang summary:hover{opacity:.7}
+.lang summary::after{content:"";margin-left:5px;border:4px solid transparent;border-top-width:0;border-bottom-color:currentColor}
+.lang form{position:absolute;right:0;bottom:calc(100% + 8px);z-index:30;display:flex;flex-direction:column;min-width:68px;padding:4px 0;background:var(--bg);border:1px solid var(--line);box-shadow:0 6px 18px var(--dim)}
+.lang button{padding:9px 16px;border:0;background:none;color:var(--sub);font:inherit;font-size:13px;font-weight:500;line-height:1.3;text-align:left;cursor:pointer}
+.lang button:hover{background:var(--ph)}
+.lang button[aria-current]{color:var(--fg);font-weight:700}
 
 /* 반응형 */
 @media (max-width:1180px){
@@ -300,7 +314,6 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .md ul,.md ol{padding-left:22px;list-style:revert}
 .md li+li{margin-top:4px}
 .article-text .md li+li{margin-top:10px}
-.article-text .md p,.article-text .md li{text-wrap:pretty}
 .md a{text-decoration:underline;text-underline-offset:3px}
 .md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:var(--ph);padding:1px 5px;border-radius:3px}
 .md pre{background:var(--ph);padding:12px 14px;overflow-x:auto;border-radius:4px;line-height:1.55}
@@ -311,11 +324,10 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .md .footnote-ref sup{font-size:.68em;line-height:0;letter-spacing:0}
 .md .footnote-ref sup::before{content:"["}
 .md .footnote-ref sup::after{content:"]"}
-.md .footnotes{margin-top:30px;padding-top:14px;border-top:1px solid var(--line);font-size:14px;line-height:1.6;letter-spacing:-.2px;color:var(--sub)}
+.md .footnotes{font-size:14px;line-height:1.6;letter-spacing:-.2px;color:var(--sub)}
 .md .footnotes hr{display:none}
 .md .footnotes ol{list-style:none;padding-left:0}
 .md .footnotes li p{padding-left:2em;text-indent:-2em}
-.article-text .md .footnotes li+li{margin-top:4px}
 .md .footnotes li{scroll-margin-top:30vh}
 .md .footnotes li:target{color:var(--fg)}
 .md a.footnote-back-ref{text-decoration:none;margin-right:6px;color:var(--muted)}
@@ -326,6 +338,23 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .fn-tip::after{content:"";position:absolute;left:var(--arrow,50%);bottom:-6px;width:10px;height:10px;margin-left:-5px;background:var(--bg);
   border:solid var(--line);border-width:0 1px 1px 0;transform:rotate(45deg)}
 .fn-tip.below::after{bottom:auto;top:-6px;border-width:1px 0 0 1px}
+.md a.footnote-ref.on{color:var(--fg);background:var(--hl);border-radius:3px}
+.fn-sheet{position:fixed;left:0;right:0;bottom:0;z-index:30;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;
+  padding:0 max(18px,calc(50% - 342px)) calc(20px + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg);
+  border-top:1px solid var(--line);box-shadow:0 -6px 24px rgba(0,0,0,.14);font-size:15px;line-height:1.65;letter-spacing:-.2px;
+  transform:translateY(100%);visibility:hidden;transition:transform .2s ease,visibility 0s .2s;touch-action:none}
+.fn-sheet.scrolls{touch-action:auto}
+.fn-sheet.open{transform:none;visibility:visible;transition:transform .2s ease}
+.fn-sheet-head{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;padding-top:4px;background:var(--bg);font-size:13px;color:var(--sub)}
+.fn-sheet-head button{width:44px;height:44px;margin-right:-12px;padding:0;border:0;background:none;color:var(--muted);font-size:26px;line-height:1;cursor:pointer}
+.fn-sheet p+p{margin-top:6px}
+.fn-sheet a{text-decoration:underline;text-underline-offset:3px}
+.fn-dim{position:fixed;inset:0;z-index:29;background:var(--dim);touch-action:none;
+  opacity:0;visibility:hidden;transition:opacity .2s ease,visibility 0s .2s}
+.fn-dim.open{opacity:1;visibility:visible;transition:opacity .2s ease}
+@media (prefers-reduced-motion:reduce){
+  .fn-sheet,.fn-sheet.open,.fn-dim,.fn-dim.open{transition:none}
+}
 
 /* 본문 끝의 원문 링크: Slack 링크 미리보기처럼 왼쪽 띠 + 사이트 · 원제 · 설명 */
 .unfurl{margin-top:40px;padding:2px 0 2px 16px}
@@ -353,6 +382,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .comment .md>*+*{margin-top:12px}
 .deleted{font-size:14px;color:var(--muted);font-style:italic}
 .more-comments{margin-top:18px;font-size:14px;font-weight:600}
+.notes{margin-top:40px;padding-top:20px;border-top:1px solid var(--line)}
+.notes h2{margin-bottom:10px;font-size:16px;font-weight:700;letter-spacing:-.02em}
 
 .story-nav{display:grid;grid-template-columns:1fr auto 1fr;gap:16px;align-items:start;margin-top:40px;padding-top:20px;border-top:1px solid var(--line)}
 .story-nav span{display:block;font-size:12.5px;color:var(--muted)}

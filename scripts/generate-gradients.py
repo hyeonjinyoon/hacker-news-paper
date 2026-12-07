@@ -24,6 +24,8 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, shift, zoom
 
 WIDTH = 1600  # 높이는 16:9(지면의 썸네일 비율)로 정한다
+SMALL_WIDTH = 800
+SMALL_QUALITY = 90
 WORK = 4  # 꽃잎은 1/WORK 크기로 그린다
 MARGIN = 0.35  # 화면 밖으로 더 그리는 여백(단위: 이미지 높이)
 
@@ -216,6 +218,15 @@ def render(rng: np.random.Generator, palette: dict, width: int) -> Image.Image:
     return Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8))
 
 
+def save_small(path: pathlib.Path) -> pathlib.Path:
+    small = path.parent / str(SMALL_WIDTH) / path.name
+    small.parent.mkdir(exist_ok=True)
+    with Image.open(path) as image:
+        size = (SMALL_WIDTH, round(image.height * SMALL_WIDTH / image.width))
+        image.convert("RGB").resize(size, Image.Resampling.LANCZOS).save(small, "WEBP", quality=SMALL_QUALITY, method=6)
+    return small
+
+
 def main() -> None:
     root = pathlib.Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -223,14 +234,24 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=1, help="같은 시드면 같은 이미지가 나온다 (기본 1)")
     parser.add_argument("--width", type=int, default=WIDTH, help=f"이미지 폭 (기본 {WIDTH}, 높이는 16:9)")
     parser.add_argument("--out", type=pathlib.Path, default=root / "src/HnPaper.Web/wwwroot/img/gradients")
+    parser.add_argument("--small-only", action="store_true", help=f"출력 폴더에 있는 패널에서 {SMALL_WIDTH}px 파일만 만든다")
     args = parser.parse_args()
+
+    def show(path: pathlib.Path) -> None:
+        print(path.relative_to(root) if path.is_relative_to(root) else path)
+
+    if args.small_only:
+        for path in sorted(args.out.glob("*.webp")):
+            show(save_small(path))
+        return
 
     args.out.mkdir(parents=True, exist_ok=True)
     for i in range(args.count):
         rng = np.random.default_rng([args.seed, i])  # 장마다 시드를 따로 두어, 한 장만 다시 만들어도 나머지가 바뀌지 않는다
         path = args.out / f"bloom-{i + 1:02d}.webp"
         render(rng, PALETTES[i % len(PALETTES)], args.width).save(path, "WEBP", quality=80, method=6)
-        print(path.relative_to(root) if path.is_relative_to(root) else path)
+        show(path)
+        show(save_small(path))
 
 
 if __name__ == "__main__":

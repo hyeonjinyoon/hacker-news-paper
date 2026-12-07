@@ -1,0 +1,14 @@
+@{
+    var lang = Context.Language();
+    var to = ViewData["LangPath"] as string ?? Context.Request.Path + Context.Request.QueryString;
+}
+<details class="lang">
+  <summary aria-label="@lang.Text.Language: @lang.Name" title="@lang.Text.Language">@lang.Label</summary>
+  <form method="post" action="/lang">
+    <input type="hidden" name="to" value="@to">
+    @foreach (var option in Lang.Menu)
+    {
+      <button type="submit" name="lang" value="@option.Code" lang="@option.HtmlLang" title="@option.Name" aria-current="@(option == lang ? "true" : null)">@option.Label</button>
+    }
+  </form>
+</details>

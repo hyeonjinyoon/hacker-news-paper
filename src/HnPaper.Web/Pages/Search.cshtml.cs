@@ -21,7 +21,7 @@ public sealed class SearchModel(SearchIndex index) : PageModel
         Recent = sort == "recent";
         if (Query.Length > 0)
         {
-            Results = index.Search(Query, Recent, p, PageSize);
+            Results = index.Search(HttpContext.Language(), Query, Recent, p, PageSize);
             if (p <= 1 && !Recent)
                 HttpContext.Items[SiteAnalytics.SearchItem] = (Query, Results.Total);
         }
@@ -30,7 +30,7 @@ public sealed class SearchModel(SearchIndex index) : PageModel
     /// <summary>같은 검색어로 다른 쪽이나 다른 정렬을 보는 주소.</summary>
     public string Link(int page, bool? recent = null)
     {
-        var url = "/search?q=" + Uri.EscapeDataString(Query);
+        var url = HttpContext.Language().Path("/search") + "?q=" + Uri.EscapeDataString(Query);
         if (recent ?? Recent)
             url += "&sort=recent";
         if (page > 1)

@@ -1,38 +1,38 @@
 @page "/search"
 @model SearchModel
-@using HnPaper.Web.Services
 @{
     var q = Model.Query;
     var r = Model.Results;
-    ViewData["Title"] = q.Length == 0 ? "검색 · Hacker Newspaper" : $"{q} - 검색 · Hacker Newspaper";
-    ViewData["NavBase"] = "/";
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Title"] = q.Length == 0 ? $"{t.Search} · Hacker Newspaper" : $"{q} - {t.Search} · Hacker Newspaper";
+    ViewData["NavBase"] = lang.Path("/");
     // 검색 결과 페이지는 검색엔진 색인에 넣지 않는다. 기사 페이지는 sitemap.xml로 따로 알린다.
     ViewData["Robots"] = "noindex";
     // 쪽 번호는 지금 쪽 앞뒤로 최대 10개만 보인다.
     var last = Math.Min(r.PageCount, Math.Max(r.Page + 5, 10));
     var first = Math.Max(1, last - 9);
 }
-@* 모든 호의 기사 제목(한국어·원제)과 본문 요약에서 찾는다(SearchIndex). *@
 <main class="band search">
-  <form class="search-form" action="/search" method="get" role="search">
-    <input type="search" name="q" value="@q" placeholder="기사 제목이나 내용으로 검색" aria-label="검색어"
+  <form class="search-form" action="@lang.Path("/search")" method="get" role="search">
+    <input type="search" name="q" value="@q" placeholder="@t.SearchPlaceholder" aria-label="@t.SearchQuery"
            maxlength="@SearchIndex.MaxQueryLength" autocomplete="off" enterkeyhint="search" autofocus="@(q.Length == 0)">
     @if (Model.Recent)
     {
       <input type="hidden" name="sort" value="recent">
     }
-    <button type="submit" aria-label="검색"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></button>
+    <button type="submit" aria-label="@t.Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></button>
   </form>
 
   @if (q.Length > 0)
   {
     <div class="sec-head">
-      <h2>검색 결과 <span class="count">@(r.Total)건</span></h2>
+      <h2>@t.SearchResults <span class="count">@string.Format(t.ResultCount, r.Total)</span></h2>
       @if (r.Total > 1)
       {
-        <nav class="sort" aria-label="정렬">
-          <a href="@Model.Link(1, false)" aria-current="@(Model.Recent ? null : "true")">정확도순</a>
-          <a href="@Model.Link(1, true)" aria-current="@(Model.Recent ? "true" : null)">최신순</a>
+        <nav class="sort" aria-label="@t.Sort">
+          <a href="@Model.Link(1, false)" aria-current="@(Model.Recent ? null : "true")">@t.ByRelevance</a>
+          <a href="@Model.Link(1, true)" aria-current="@(Model.Recent ? "true" : null)">@t.ByDate</a>
         </nav>
       }
     </div>
@@ -43,15 +43,14 @@
       <p class="search-note">
         @for (var i = 0; i < corrected.Count; i++)
         {
-          <text>@(i > 0 ? ", " : "")‘@(corrected[i].Text)’ 대신 <strong>@string.Join(", ", corrected[i].Similar!.Select(s => $"‘{s}’"))</strong></text>
-        }
-        검색 결과입니다.
+          <text>@(i > 0 ? t.ListSeparator : t.CorrectedBefore)@t.Quote(corrected[i].Text)@t.CorrectedMiddle<strong>@string.Join(t.ListSeparator, corrected[i].Similar!.Select(t.Quote))</strong></text>
+        }@t.CorrectedAfter
       </p>
     }
 
     @if (r.Total == 0)
     {
-      <p class="search-empty">‘@q’에 맞는 기사가 없습니다. 다른 낱말이나 영어 원제로 찾아보세요.</p>
+      <p class="search-empty">@string.Format(t.NoResults, q)</p>
     }
     else
     {
@@ -62,7 +61,7 @@
           <li class="linkbox">
             <partial name="_Thumb" model="s" />
             <div>
-              <p class="edition">@s.Date 호 · @(s.Raw.Rank)위</p>
+              <p class="edition">@string.Format(t.Edition, s.Date) · @string.Format(t.Rank, s.Raw.Rank)</p>
               <h3><a href="@s.Href">@SearchIndex.Mark(hit.Title, r.Terms)</a></h3>
               @if (hit.Original != hit.Title)
               {
@@ -80,10 +79,10 @@
 
       @if (r.PageCount > 1)
       {
-        <nav class="pager" aria-label="검색 결과 쪽">
+        <nav class="pager" aria-label="@t.ResultPages">
           @if (r.Page > 1)
           {
-            <a class="step" href="@Model.Link(r.Page - 1)">← 이전</a>
+            <a class="step" href="@Model.Link(r.Page - 1)">@t.PrevPage</a>
           }
           @for (var n = first; n <= last; n++)
           {
@@ -98,12 +97,12 @@
           }
           @if (r.Page < r.PageCount)
           {
-            <a class="step" href="@Model.Link(r.Page + 1)">다음 →</a>
+            <a class="step" href="@Model.Link(r.Page + 1)">@t.NextPage</a>
           }
         </nav>
       }
     }
 
-    <p class="search-elsewhere"><a href="https://hn.algolia.com/?q=@(Uri.EscapeDataString(q))" target="_blank" rel="noopener">Hacker News 전체에서 ‘@q’ 찾기 ↗</a></p>
+    <p class="search-elsewhere"><a href="https://hn.algolia.com/?q=@(Uri.EscapeDataString(q))" target="_blank" rel="noopener">@string.Format(t.SearchAllHn, q)</a></p>
   }
 </main>

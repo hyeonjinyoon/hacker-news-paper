@@ -20,16 +20,16 @@ public static class TranslationReuse
 
     public sealed record Result(Counts Titles, Counts Bodies, Counts Comments, IReadOnlyList<RawStory> NeedTitle);
 
-    public static Result Apply(PaperOptions options, string date)
+    public static Result Apply(PaperOptions options, Lang lang, string date)
     {
         var raw = PaperJson.Read<RawEdition>(options.RawPath(date))!;
         var stories = raw.Stories.Where(s => !s.Excluded).ToList();
-        var earlier = EarlierDates(options, date);
+        var earlier = EarlierDates(options, lang, date);
 
         // 제목: 이 호 → 최근 호 순서로 찾는다. 수집본에 없는 기사의 제목은 버린다.
-        var current = TryRead<KoEdition>(options.KoPath(date));
-        var titleSources = earlier.Select(d => TitlesById(TryRead<KoEdition>(options.KoPath(d)))).Prepend(TitlesById(current)).ToList();
-        var titled = new List<KoStory>();
+        var current = TryRead<TranslatedEdition>(options.TitlesPath(lang, date));
+        var titleSources = earlier.Select(d => TitlesById(TryRead<TranslatedEdition>(options.TitlesPath(lang, d)))).Prepend(TitlesById(current)).ToList();
+        var titled = new List<TranslatedStory>();
         var needTitle = new List<RawStory>();
         int titlesKept = 0, titlesCarried = 0;
         foreach (var story in stories)
@@ -46,19 +46,19 @@ public static class TranslationReuse
             else
                 titlesCarried++;
         }
-        PaperJson.Write(options.KoPath(date), new KoEdition(date, current?.Lead, titled));
+        PaperJson.Write(options.TitlesPath(lang, date), new TranslatedEdition(date, current?.Lead, titled));
 
         // 본문: 이 호에 없으면 가장 최근 호의 번역본을 그대로 복사한다.
         int bodiesKept = 0, bodiesCarried = 0, bodiesMissing = 0;
         foreach (var story in stories)
         {
-            var target = options.KoItemPath(date, story.Id);
+            var target = options.BodyPath(lang, date, story.Id);
             if (File.Exists(target))
             {
                 bodiesKept++;
                 continue;
             }
-            var source = earlier.Select(d => options.KoItemPath(d, story.Id)).FirstOrDefault(File.Exists);
+            var source = earlier.Select(d => options.BodyPath(lang, d, story.Id)).FirstOrDefault(File.Exists);
             if (source is null)
             {
                 bodiesMissing++;
@@ -76,15 +76,15 @@ public static class TranslationReuse
             if (TryRead<RawItem>(options.RawItemPath(date, story.Id)) is not { } item)
                 continue;
             var wanted = item.Comments.Where(c => !c.Deleted).Select(c => c.Id).ToList();
-            var target = options.KoCommentsPath(date, story.Id);
-            var mine = Translations(TryRead<KoComments>(target));
+            var target = options.CommentsPath(lang, date, story.Id);
+            var mine = Translations(TryRead<TranslatedComments>(target));
             var found = wanted.Where(mine.ContainsKey).ToDictionary(id => id, id => mine[id]);
             var kept = found.Count;
             foreach (var d in earlier)
             {
                 if (found.Count == wanted.Count)
                     break;
-                var theirs = Translations(TryRead<KoComments>(options.KoCommentsPath(d, story.Id)));
+                var theirs = Translations(TryRead<TranslatedComments>(options.CommentsPath(lang, d, story.Id)));
                 foreach (var id in wanted)
                 {
                     if (!found.ContainsKey(id) && theirs.TryGetValue(id, out var text))
@@ -109,14 +109,14 @@ public static class TranslationReuse
     /// hn-paper-comments가 새로 번역한 댓글({id}.comments.new.json)을 댓글 번역본에 합친다.
     /// 지금 수집본에 있는 댓글만 수집본 순서로 남기고(같은 댓글이면 새 번역을 쓴다), 합친 뒤 새 번역 파일은 지운다.
     /// </summary>
-    public static Counts MergeComments(PaperOptions options, string date, long id)
+    public static Counts MergeComments(PaperOptions options, Lang lang, string date, long id)
     {
         var item = PaperJson.Read<RawItem>(options.RawItemPath(date, id))!;
         var wanted = item.Comments.Where(c => !c.Deleted).Select(c => c.Id).ToList();
-        var target = options.KoCommentsPath(date, id);
-        var newPath = options.KoNewCommentsPath(date, id);
-        var existing = Translations(TryRead<KoComments>(target));
-        var added = Translations(PaperJson.Read<KoComments>(newPath));
+        var target = options.CommentsPath(lang, date, id);
+        var newPath = options.NewCommentsPath(lang, date, id);
+        var existing = Translations(TryRead<TranslatedComments>(target));
+        var added = Translations(PaperJson.Read<TranslatedComments>(newPath));
 
         var merged = new Dictionary<long, string>();
         int kept = 0, fresh = 0;
@@ -139,11 +139,11 @@ public static class TranslationReuse
     }
 
     private static void WriteComments(string path, long id, List<long> order, Dictionary<long, string> texts) =>
-        PaperJson.Write(path, new KoComments(id, [.. order.Where(texts.ContainsKey).Select(c => new KoComment(c, texts[c]))]));
+        PaperJson.Write(path, new TranslatedComments(id, [.. order.Where(texts.ContainsKey).Select(c => new TranslatedComment(c, texts[c]))]));
 
-    private static Dictionary<long, KoStory> TitlesById(KoEdition? edition)
+    private static Dictionary<long, TranslatedStory> TitlesById(TranslatedEdition? edition)
     {
-        var titles = new Dictionary<long, KoStory>();
+        var titles = new Dictionary<long, TranslatedStory>();
         foreach (var story in edition?.Stories ?? [])
         {
             if (!string.IsNullOrWhiteSpace(story.Title))
@@ -152,7 +152,7 @@ public static class TranslationReuse
         return titles;
     }
 
-    private static Dictionary<long, string> Translations(KoComments? comments)
+    private static Dictionary<long, string> Translations(TranslatedComments? comments)
     {
         var texts = new Dictionary<long, string>();
         foreach (var comment in comments?.Comments ?? [])
@@ -163,13 +163,13 @@ public static class TranslationReuse
         return texts;
     }
 
-    /// <summary>이 호보다 앞선 호를 최근 것부터 Lookback개. 1면 번역본(data/ko/{date}.json)이나 기사별 폴더가 있는 날짜를 본다.</summary>
-    private static List<string> EarlierDates(PaperOptions options, string date)
+    private static List<string> EarlierDates(PaperOptions options, Lang lang, string date)
     {
-        if (!Directory.Exists(options.KoDirectory))
+        var root = options.LangDirectory(lang);
+        if (!Directory.Exists(root))
             return [];
-        var files = Directory.EnumerateFiles(options.KoDirectory, "*.json").Select(Path.GetFileNameWithoutExtension);
-        var dirs = Directory.EnumerateDirectories(options.KoDirectory).Select(Path.GetFileName);
+        var files = Directory.EnumerateFiles(root, "*.json").Select(Path.GetFileNameWithoutExtension);
+        var dirs = Directory.EnumerateDirectories(root).Select(Path.GetFileName);
         return files.Concat(dirs)
             .OfType<string>()
             .Where(d => Kst.DatePattern.IsMatch(d) && string.CompareOrdinal(d, date) < 0)

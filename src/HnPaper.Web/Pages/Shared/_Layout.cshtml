@@ -2,27 +2,32 @@
 @inject HnPaper.Web.Services.SiteUrl Site
 @inject HnPaper.Web.Services.SiteAnalytics Analytics
 @{
+    var lang = Context.Language();
+    var t = lang.Text;
     var visits = Analytics.VisitorCounts();
+    var home = lang.Path("/");
     // 1면이 아닌 페이지에서는 섹션 앵커가 1면으로 돌아가야 한다.
     var navBase = ViewData["NavBase"] as string ?? "";
     var title = ViewData["Title"] as string ?? "Hacker Newspaper";
-    const string description = "전날 Hacker News 1면 상위 30개 글을 매일 아침 한국어로 옮기는 신문형 페이지";
-    // 공유 이미지는 절대 주소여야 한다. 기사 페이지는 기사마다 그린 이미지(OgImageMaker)를,
-    // 나머지는 scripts/og-image.html로 만든 wwwroot/og.png를 쓴다. 둘 다 내용이 바뀌면 ?v=도 바뀐다.
+    var description = t.SiteDescription;
+    // 공유 이미지는 절대 주소여야 한다.
     var siteUrl = Site.For(Context.Request);
     var ogImage = siteUrl
         + (ViewData["OgImage"] is string storyImage
             ? Url.Content(storyImage)
-            : FileVersion.AddFileVersionToPath(Context.Request.PathBase, Url.Content("~/og.png")));
+            : FileVersion.AddFileVersionToPath(Context.Request.PathBase, Url.Content(lang.IsDefault ? "~/og.png" : $"~/og-{lang.Code}.png")));
     var ogTitle = ViewData["OgTitle"] as string ?? title;
     // 기사 페이지는 요약 첫 문단을 검색 결과 설명과 공유 설명으로 함께 쓴다. 없으면 사이트 소개를 쓴다.
     var pageDescription = ViewData["OgDescription"] as string ?? description;
     // 검색엔진에 알리는 대표 주소. 가장 최근 호의 /{date}는 1면(/)과, /{date}/ 같은 변형은 원래 주소와 내용이 같아
     // 지정하지 않으면 구글 서치 콘솔에 "사용자가 선택한 표준이 없는 중복 페이지"로 잡힌다.
-    var canonical = ViewData["Canonical"] is string canonicalPath ? siteUrl + canonicalPath : null;
+    // 같은 경로의 다른 언어 페이지(Alternates)를 묶는 hreflang은 sitemap.xml(Sitemap.cs)의 xhtml:link와 같은 짝이어야 한다.
+    var canonicalPath = ViewData["Canonical"] as string;
+    var canonical = canonicalPath is null ? null : siteUrl + lang.Path(canonicalPath);
+    var alternates = canonicalPath is not null && ViewData["Alternates"] is IReadOnlyList<Lang> { Count: > 1 } others && others.Contains(lang) ? others : [];
 }
 <!doctype html>
-<html lang="ko">
+<html lang="@lang.HtmlLang">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -36,21 +41,28 @@
 {
 <link rel="canonical" href="@canonical">
 }
+@foreach (var other in alternates)
+{
+<link rel="alternate" hreflang="@other.HtmlLang" href="@(siteUrl + other.Path(canonicalPath!))">
+}
+@if (alternates.Contains(Lang.Ko))
+{
+<link rel="alternate" hreflang="x-default" href="@(siteUrl + canonicalPath)">
+}
 <meta property="og:type" content="@(ViewData["OgType"] ?? "website")">
 <meta property="og:site_name" content="Hacker Newspaper">
-<meta property="og:locale" content="ko_KR">
+<meta property="og:locale" content="@lang.OgLocale">
 <meta property="og:title" content="@ogTitle">
 <meta property="og:description" content="@pageDescription">
 <meta property="og:image" content="@ogImage">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="@(ViewData["OgImage"] is null ? "Hacker Newspaper — 전날 Hacker News 1면 상위 30개 글을 매일 아침 한국어로" : ogTitle)">
+<meta property="og:image:alt" content="@(ViewData["OgImage"] is null ? t.OgImageAlt : ogTitle)">
 <meta name="twitter:card" content="summary_large_image">
 @if (Context.Request.Path == "/")
 {
-<!script type="application/ld+json">{"@@context":"https://schema.org","@@type":"WebSite","name":"Hacker Newspaper","url":"@(siteUrl)/"}</!script>
+<!script type="application/ld+json">{"@@context":"https://schema.org","@@type":"WebSite","name":"Hacker Newspaper","url":"@(siteUrl + home)","inLanguage":"@lang.HtmlLang"}</!script>
 }
-@* 1면 톱 그라데이션처럼 인라인 style에만 있어 브라우저가 늦게 찾는 큰 이미지를 먼저 받게 한다(LCP). *@
 @if (ViewData["Preload"] is string preload)
 {
 <link rel="preload" as="image" href="@preload" fetchpriority="high">
@@ -58,9 +70,18 @@
 @* 글꼴: Pretendard Variable (github.com/orioncactus/pretendard, 공식 안내의 jsDelivr 동적 서브셋)
    한글 페이지는 서브셋 파일을 열몇 개(수백 KB) 받는다. 글꼴 CSS가 화면 그리기를 막지 않게 media="print"로 받았다가
    다 받으면 적용한다. 글꼴은 font-display:swap이라 받기 전에는 시스템 글꼴로 보인다. *@
+@if (lang == Lang.Zh)
+{
+<link rel="stylesheet" href="~/fonts/sarasa-gothic-sc/sarasa-gothic-sc.css" asp-append-version="true" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="~/fonts/sarasa-gothic-sc/sarasa-gothic-sc.css" asp-append-version="true"></noscript>
+}
+else
+{
+    var pretendardCss = $"https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable{(lang == Lang.Ja ? "-jp" : "")}-dynamic-subset.min.css";
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"></noscript>
+<link rel="stylesheet" crossorigin href="@pretendardCss" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" crossorigin href="@pretendardCss"></noscript>
+}
 @* 버전을 붙여 아이콘을 바꾸면 브라우저가 캐시한 옛 아이콘 대신 새 아이콘을 받게 한다. *@
 <link rel="icon" href="~/favicon.svg" type="image/svg+xml" asp-append-version="true">
 @* 아이폰 홈 화면에 추가할 때 쓰는 큰 아이콘(scripts/app-icon.html로 만든다)과 아이콘 아래 이름 *@
@@ -75,23 +96,23 @@
 <div class="wrap">
 <header class="@(ViewData["CompactHeader"] is true ? "compact" : null)">
   <div class="util">
-    <nav aria-label="바로가기">
+    <nav aria-label="@t.Shortcuts">
       <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News</a>
       <a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </div>
   <div class="masthead">
-    <a class="logo" href="/">Hacker Newspaper</a>
-    <nav class="gnb" aria-label="섹션">
-      <a href="@(navBase)#top">주요뉴스</a>
-      <a href="@(navBase)#popular">많이 본 뉴스</a>
-      <a href="@(navBase)#comments">댓글 많은 뉴스</a>
-      <a href="@(navBase)#rank">전체 순위</a>
-      <a href="/editions">지난 호</a>
+    <a class="logo" href="@home">Hacker Newspaper</a>
+    <nav class="gnb" aria-label="@t.Sections">
+      <a href="@(navBase)#top">@t.NavTop</a>
+      <a href="@(navBase)#popular">@t.NavPopular</a>
+      <a href="@(navBase)#comments">@t.NavComments</a>
+      <a href="@(navBase)#rank">@t.NavRanking</a>
+      <a href="@lang.Path("/editions")">@t.NavPastEditions</a>
     </nav>
     <div class="tools">
-      <a href="/search" aria-label="기사 검색"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></a>
-      <a href="https://news.ycombinator.com/" target="_blank" rel="noopener" aria-label="Hacker News 열기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+      <a href="@lang.Path("/search")" aria-label="@t.SearchStories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></a>
+      <a href="https://news.ycombinator.com/" target="_blank" rel="noopener" aria-label="@t.OpenHackerNews"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
     </div>
   </div>
 </header>
@@ -99,15 +120,19 @@
 @RenderBody()
 
 <footer>
-  <a class="logo" href="/">Hacker Newspaper</a>
+  <a class="logo" href="@home">Hacker Newspaper</a>
   @if (ViewData["DateLabel"] is string dateLabel)
   {
     <p class="edition-date">@dateLabel</p>
   }
   @await RenderSectionAsync("FooterNav", required: false)
-  <p>매일 아침 전날 Hacker News(news.ycombinator.com) 1면에 오른 상위 30개 글의 제목을 한국어로 옮기고 짧게 요약합니다. 포인트와 댓글 수는 수집 시점의 값입니다.</p>
-  <p>각 글의 저작권은 원 출처에 있습니다.</p>
-  <p class="repo-link"><a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">소스코드 GitHub ↗</a><span class="visits" title="순 방문자 수(한국 시간). 주간은 오늘을 포함한 최근 7일"><span>방문자</span><span>오늘 @visits.Today.ToString("N0")</span><span>주간 @visits.Week.ToString("N0")</span></span></p>
+  <p>@t.About</p>
+  <p>@t.Copyright</p>
+  @* details는 p 안에 둘 수 없어 줄을 div로 묶는다. *@
+  <div class="foot-row">
+    <p class="repo-link"><a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">@t.SourceCode</a><span class="visits" title="@t.VisitorsTitle"><span>@t.Visitors</span><span>@t.Today @visits.Today.ToString("N0")</span><span>@t.ThisWeek @visits.Week.ToString("N0")</span></span></p>
+    <partial name="_Lang" />
+  </div>
 </footer>
 </div>
 <script>
@@ -116,13 +141,18 @@
 (() => {
   const ago = t => {
     const minutes = Math.floor((Date.now() / 1000 - t) / 60);
-    if (minutes < 60) return `${Math.max(1, minutes)}분 전`;
-    if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`;
-    return `${Math.floor(minutes / 1440)}일 전`;
+    if (minutes < 60) return '@t.MinutesAgo'.replace('{0}', Math.max(1, minutes));
+    if (minutes < 1440) return '@t.HoursAgo'.replace('{0}', Math.floor(minutes / 60));
+    return '@t.DaysAgo'.replace('{0}', Math.floor(minutes / 1440));
   };
   const update = () => document.querySelectorAll('time[data-ago]').forEach(el => { el.textContent = ago(Number(el.dataset.ago)); });
   update();
   setInterval(update, 60000);
+})();
+(() => {
+  const menus = document.querySelectorAll('details.lang');
+  document.addEventListener('click', e => menus.forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') menus.forEach(menu => { menu.open = false; }); });
 })();
 </script>
 @* Firebase 애널리틱스(GA4). 이 사이트는 npm·번들러 없이 Razor 페이지만 쓰므로 SDK를 Firebase 공식 CDN(gstatic)의 ES 모듈로 받는다.
@@ -149,14 +179,40 @@ isSupported().then(ok => ok && getAnalytics(app));
   const send = data => navigator.sendBeacon?.('/b', new Blob([JSON.stringify(data)], { type: 'application/json' }));
   const path = location.pathname;
   send({ t: 'view', path, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, wd: navigator.webdriver === true, ref: document.referrer.slice(0, 500) });
-  document.addEventListener('click', e => {
+  const onLink = e => {
+    if (e.type === 'auxclick' && e.button !== 1) return;
     const a = e.target.closest?.('a[href]');
     if (!a) return;
     const url = new URL(a.href, location.href);
     if (!/^https?:$/.test(url.protocol) || url.host === location.host) return;
     const kind = a.closest('.unfurl') ? 'original' : url.hostname === 'news.ycombinator.com' ? 'hn' : 'external';
     send({ t: 'click', path, kind, host: url.hostname });
-  }, true);
+  };
+  document.addEventListener('click', onLink, true);
+  // 가운데 버튼(새 탭 열기)은 click이 생기지 않고 auxclick만 생긴다.
+  document.addEventListener('auxclick', onLink, true);
+  // 30초는 스크롤 없이 한 화면을 읽는 시간도 넣으려고 둔 값이고, SiteAnalytics.cs의 hnpaper.active.time 설명과 Grafana 패널 설명이 이 값을 적고 있다.
+  const idle = 30000;
+  let active = 0, last = document.visibilityState === 'visible' ? performance.now() : null;
+  const settle = () => {
+    const now = performance.now();
+    if (last !== null) active += Math.min(now - last, idle);
+    last = document.visibilityState === 'visible' ? now : null;
+  };
+  for (const type of ['scroll', 'wheel', 'keydown', 'pointerdown', 'pointermove', 'touchstart'])
+    addEventListener(type, settle, { capture: true, passive: true });
+  const report = () => {
+    settle();
+    const seconds = Math.floor(active / 1000);
+    if (seconds < 1) return;
+    active -= seconds * 1000;
+    send({ t: 'active', path, seconds: Math.min(seconds, 3600) });
+  };
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' ? report() : settle());
+  // 같은 탭에서 다른 페이지로 가면 탭이 보이는 채로 뒤로 가기 캐시(bfcache)에 들어가므로, 떠날 때 마지막 입력 시각을 지워야
+  // 캐시에 있던 시간이 돌아온 뒤(pageshow)에 더해지지 않는다.
+  addEventListener('pagehide', () => { report(); last = null; });
+  addEventListener('pageshow', settle);
   const article = document.querySelector('.story-page .article');
   if (!article) return;
   let seen = 0, sent = false;

@@ -1,6 +1,7 @@
 @model Meta
 @{
     var s = Model.Story;
+    var t = s.Lang.Text;
 }
 @* 출처 뒤의 숫자·시간은 한 묶음(.stats)이다. 칸이 좁아 한 줄에 다 들어가지 않으면 묶음째 다음 줄로 내려가
    "출처 / ▲ · 댓글 · 시간" 두 줄이 되고, 시간만 홀로 떨어지지 않는다. *@
@@ -10,7 +11,7 @@
     @if (s.Raw.Points is { } points)
     {
       <span>▲ @points</span>
-      <a href="@(s.Href)#comments">@(s.Raw.Comments > 0 ? $"댓글 {s.Raw.Comments}" : "토론하기")</a>
+      <a href="@(s.Href)#comments">@(s.Raw.Comments > 0 ? string.Format(t.Comments, s.Raw.Comments) : t.Discuss)</a>
     }
     <partial name="_Ago" model="s.Raw.Time" />
     @if (Model.ShowBy && !string.IsNullOrEmpty(s.Raw.By))

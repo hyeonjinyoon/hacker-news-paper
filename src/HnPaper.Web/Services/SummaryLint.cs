@@ -3,61 +3,57 @@ using HnPaper.Web.Models;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>
-/// 중간 페이지 본문이 hn-paper-article 지침의 틀을 지키는지 검사한다.
-/// 굵은 한 줄 요약 → 도입 → ### 왜 중요한가 → ### 핵심 내용 → ### HN 반응, 합니다체, 분량.
-/// </summary>
 public static partial class SummaryLint
 {
-    public const string WhyHeading = "왜 중요한가";
-    public const string PointsHeading = "핵심 내용";
-    public const string AuthorHeading = "작성자 설명";
-    public const string ReactionHeading = "HN 반응";
-    /// <summary>원문을 읽지 못한 기사는 이 문장을 넣고, 왜 중요한가·핵심 내용을 생략할 수 있다.</summary>
-    // 맥미니의 ~/.local/hn-paper-watch/unread.sh(매일 07:00 텔레그램 알림)가 기사 페이지에서 이 문장을 찾으므로 바꾸면 거기도 고친다.
-    public const string UnreadableMarker = "원문을 읽지 못했습니다";
-
     private const int MinCommentsForReaction = 5;
     // 댓글이 많아도 HN 반응의 하한은 2보다 올리지 않는다. OtherThreads가 없는 예전 수집본으로 쓴 본문(2026-12-04호까지 1,950편 모두 2개)이 오류가 된다.
     private const int ManyComments = 50;
     private const int VeryManyComments = 200;
     private const int MaxReactionSentences = 2;
-    private const int MaxReactionSentence = 80;
-    private const int MaxIntro = 220;
-    private const int SoftMaxSummary = 1300;
-    private const int MaxSummary = 1700;
-    private const int MaxBullet = 100;
     private const int MaxFootnotes = 5;
-    private const int MaxFootnote = 200;
+    private const int MinOwnLetters = 10;
+    private const int MaxForeignLetters = 20;
 
-    private static readonly string[] HeadingOrder = [WhyHeading, PointsHeading, AuthorHeading, ReactionHeading];
-
-    public static void Check(string label, RawStory story, RawItem? raw, string body, List<string> errors, List<string> warnings)
+    public static void Check(Lang lang, string label, RawStory story, RawItem? raw, string body, List<string> errors, List<string> warnings)
     {
+        var rules = LangRules.For(lang);
         var isSelfPost = story.Url.StartsWith("https://news.ycombinator.com/item?id=", StringComparison.Ordinal);
         var doc = Parse(body);
+
+        // 0. 그 언어로 썼는지
+        if (rules.Distinct.Count(body) < MinOwnLetters)
+            errors.Add($"{label}: 본문이 {lang.KoreanName}로 쓰이지 않았습니다.");
+        else if (rules.BodyForeign.Count(body) is > 0 and var foreign)
+        {
+            var message = $"{label}: 본문에 {rules.BodyForeignName}가 {foreign}자 있습니다. 옮기다 남은 글자면 {lang.KoreanName}로 고칩니다(예: {Clip(body[Math.Max(0, rules.BodyForeign.Match(body).Index - 10)..].ReplaceLineEndings(" "))}).";
+            if (foreign > MaxForeignLetters)
+                errors.Add(message);
+            else
+                warnings.Add(message);
+        }
 
         // 1. 굵은 한 줄 요약(1면 요약으로도 쓰인다)
         if (doc.OneLiner is null)
             errors.Add($"{label}: 본문 첫 줄은 **굵은 한 줄 요약**이어야 합니다.");
-        else if (doc.OneLiner.Length is < 15 or > 80)
-            errors.Add($"{label}: 한 줄 요약이 {doc.OneLiner.Length}자입니다(15~80자).");
+        else if (doc.OneLiner.Length < rules.MinOneLiner || doc.OneLiner.Length > rules.MaxOneLiner)
+            errors.Add($"{label}: 한 줄 요약이 {doc.OneLiner.Length}자입니다({rules.MinOneLiner}~{rules.MaxOneLiner}자).");
 
         // 2. 외부 기사 요약의 틀과 분량
-        if (!isSelfPost && !body.Contains(UnreadableMarker, StringComparison.Ordinal))
+        if (!isSelfPost && !body.Contains(rules.Unreadable, StringComparison.Ordinal))
         {
             if (doc.IntroLength == 0)
                 errors.Add($"{label}: 한 줄 요약 다음에 도입 문단이 없습니다.");
-            else if (doc.IntroLength > MaxIntro)
-                errors.Add($"{label}: 도입 문단이 {doc.IntroLength}자입니다(최대 {MaxIntro}자, 2문장 안팎).");
-            RequireSection(doc, label, WhyHeading, 1, 3, errors);
-            RequireSection(doc, label, PointsHeading, 3, 5, errors);
+            else if (doc.IntroLength > rules.MaxIntro)
+                errors.Add($"{label}: 도입 문단이 {doc.IntroLength}자입니다(최대 {rules.MaxIntro}자, 2문장 안팎).");
+            RequireSection(doc, label, rules.WhyHeading, 1, 3, errors);
+            RequireSection(doc, label, rules.PointsHeading, 3, 5, errors);
             // 각주까지 세면 긴 기사에서 에이전트가 필요한 각주를 뺀다(2026-12-04호 1위: 본문 1,190자에 각주 4개를 달자 1,785자).
             var length = FootnoteRef().Replace(FootnoteLine().Replace(body, ""), "").TrimEnd().Length;
-            if (length > MaxSummary)
-                errors.Add($"{label}: 요약이 {length}자입니다(최대 {MaxSummary}자, 목표 500~1,200자, 각주는 세지 않음).");
-            else if (length > SoftMaxSummary)
-                warnings.Add($"{label}: 요약이 {length}자입니다(목표 500~1,200자, 각주는 세지 않음).");
+            // 한국어·일본어는 한도가 null이라 두 비교가 모두 거짓이다(LangRules).
+            if (length > rules.MaxSummary)
+                errors.Add($"{label}: 요약이 {length}자입니다(최대 {rules.MaxSummary}자, 목표 {rules.SummaryTarget}, 각주는 세지 않음).");
+            else if (length > rules.SoftMaxSummary)
+                warnings.Add($"{label}: 요약이 {length}자입니다(목표 {rules.SummaryTarget}, 각주는 세지 않음).");
         }
 
         // 3. HN 반응: 댓글이 어느 정도 있으면 반드시 넣는다.
@@ -65,37 +61,41 @@ public static partial class SummaryLint
         if (comments >= MinCommentsForReaction)
         {
             var total = Math.Max(raw!.TotalComments, comments);
-            RequireSection(doc, label, ReactionHeading,
+            RequireSection(doc, label, rules.ReactionHeading,
                 total >= ManyComments ? 2 : 1,
                 total >= VeryManyComments ? 4 : total >= ManyComments ? 3 : 2, errors);
         }
 
         // 4. 소제목은 정해진 것만, 정해진 순서로
-        var known = doc.Sections.Select(s => s.Heading).Where(h => HeadingOrder.Contains(h)).ToList();
-        if (!known.SequenceEqual(known.OrderBy(h => Array.IndexOf(HeadingOrder, h))))
-            errors.Add($"{label}: 소제목 순서는 {string.Join(" → ", HeadingOrder)}입니다.");
-        foreach (var unknown in doc.Sections.Select(s => s.Heading).Where(h => !HeadingOrder.Contains(h)))
-            warnings.Add($"{label}: 틀에 없는 소제목입니다: ### {unknown}");
+        var order = rules.HeadingOrder;
+        var known = doc.Sections.Select(s => s.Heading).Where(h => order.Contains(h)).ToList();
+        if (!known.SequenceEqual(known.OrderBy(h => Array.IndexOf(order, h))))
+            errors.Add($"{label}: 소제목 순서는 {string.Join(" → ", order)}입니다.");
+        foreach (var unknown in doc.Sections.Select(s => s.Heading).Where(h => !order.Contains(h)))
+            warnings.Add($"{label}: 틀에 없는 소제목입니다: ### {unknown} (쓸 수 있는 소제목: {string.Join(", ", order)})");
 
         // 5. 글머리표는 한 문장으로 짧게
-        var longBullets = doc.Sections.Where(s => s.Heading != ReactionHeading).SelectMany(s => s.Bullets).Where(b => b.Length > MaxBullet).ToList();
+        var longBullets = doc.Sections.Where(s => s.Heading != rules.ReactionHeading).SelectMany(s => s.Bullets).Where(b => b.Length > rules.MaxBullet).ToList();
         if (longBullets.Count > 0)
-            warnings.Add($"{label}: {MaxBullet}자가 넘는 글머리표가 {longBullets.Count}개 있습니다(예: {Clip(longBullets[0])}).");
-        if (doc.Sections.FirstOrDefault(s => s.Heading == ReactionHeading) is { } reaction)
+            warnings.Add($"{label}: {rules.MaxBullet}자가 넘는 글머리표가 {longBullets.Count}개 있습니다(예: {Clip(longBullets[0])}).");
+        if (doc.Sections.FirstOrDefault(s => s.Heading == rules.ReactionHeading) is { } reaction)
         {
-            var bullets = reaction.Bullets.Select(b => SentenceSplit().Split(b)).ToList();
-            var crowded = bullets.Count(sentences => sentences.Length > MaxReactionSentences);
+            var bullets = reaction.Bullets.Select(Sentences).ToList();
+            var crowded = bullets.Count(sentences => sentences.Count > MaxReactionSentences);
             if (crowded > 0)
-                warnings.Add($"{label}: ### {ReactionHeading}에 문장이 {MaxReactionSentences}개를 넘는 글머리표가 {crowded}개 있습니다(쟁점 하나에 주장 한 문장, 반론 한 문장까지).");
-            var longSentences = bullets.SelectMany(sentences => sentences).Where(s => s.Length > MaxReactionSentence).ToList();
+                warnings.Add($"{label}: ### {rules.ReactionHeading}에 문장이 {MaxReactionSentences}개를 넘는 글머리표가 {crowded}개 있습니다(쟁점 하나에 주장 한 문장, 반론 한 문장까지).");
+            var longSentences = bullets.SelectMany(sentences => sentences).Where(s => s.Length > rules.MaxReactionSentence).ToList();
             if (longSentences.Count > 0)
-                warnings.Add($"{label}: ### {ReactionHeading}에 {MaxReactionSentence}자가 넘는 문장이 {longSentences.Count}개 있습니다. 주장과 반론을 한 문장에 묶지 말고 두 문장으로 나눕니다(예: {Clip(longSentences[0])}).");
+                warnings.Add($"{label}: ### {rules.ReactionHeading}에 {rules.MaxReactionSentence}자가 넘는 문장이 {longSentences.Count}개 있습니다. 주장과 반론을 한 문장에 묶지 말고 두 문장으로 나눕니다(예: {Clip(longSentences[0])}).");
         }
 
-        // 6. 합니다체
-        var plain = doc.Sentences.Where(s => PlainEnding().IsMatch(s)).ToList();
-        if (plain.Count > 0)
-            errors.Add($"{label}: 합니다체가 아닌 문장이 {plain.Count}개 있습니다(예: {string.Join(" / ", plain.Take(2).Select(Clip))}).");
+        // 6. 문체
+        if (rules.WrongStyle is { } wrongStyle)
+        {
+            var plain = doc.Sentences.Where(s => wrongStyle.IsMatch(s)).ToList();
+            if (plain.Count > 0)
+                errors.Add($"{label}: {rules.StyleName}가 아닌 문장이 {plain.Count}개 있습니다(예: {string.Join(" / ", plain.Take(2).Select(Clip))}).");
+        }
 
         // 7. 굵게는 한 줄 요약에만
         if (doc.BoldLines > 0)
@@ -113,9 +113,9 @@ public static partial class SummaryLint
             errors.Add($"{label}: 한 줄 요약에는 각주를 달지 않습니다.");
         if (doc.Footnotes.Count > MaxFootnotes)
             warnings.Add($"{label}: 각주가 {doc.Footnotes.Count}개입니다(최대 {MaxFootnotes}개).");
-        var longFootnotes = doc.Footnotes.Values.Where(f => f.Length > MaxFootnote).ToList();
+        var longFootnotes = doc.Footnotes.Values.Where(f => f.Length > rules.MaxFootnote).ToList();
         if (longFootnotes.Count > 0)
-            warnings.Add($"{label}: {MaxFootnote}자가 넘는 각주가 {longFootnotes.Count}개 있습니다(예: {Clip(longFootnotes[0])}).");
+            warnings.Add($"{label}: {rules.MaxFootnote}자가 넘는 각주가 {longFootnotes.Count}개 있습니다(예: {Clip(longFootnotes[0])}).");
     }
 
     private static void RequireSection(Doc doc, string label, string heading, int min, int max, List<string> errors)
@@ -205,13 +205,16 @@ public static partial class SummaryLint
 
     private static void AddSentences(string text, List<string> sentences)
     {
-        foreach (var sentence in SentenceSplit().Split(text))
+        foreach (var sentence in Sentences(text))
         {
-            var trimmed = TrailingQuotes().Replace(sentence.Trim(), "");
+            var trimmed = TrailingQuotes().Replace(sentence, "");
             if (trimmed.Length > 0)
                 sentences.Add(trimmed);
         }
     }
+
+    private static List<string> Sentences(string text) =>
+        SentenceSplit().Split(text).Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
 
     private static string StripMarks(string text) => FootnoteRef().Replace(text, "").Replace("**", "").Replace("`", "");
 
@@ -232,13 +235,9 @@ public static partial class SummaryLint
     [GeneratedRegex(@"^[ \t]*\[\^[^\]\s]+\]:.*\r?\n?", RegexOptions.Multiline)]
     private static partial Regex FootnoteLine();
 
-    [GeneratedRegex(@"(?<=[.!?])\s+")]
+    [GeneratedRegex(@"(?<=[.!?])\s+|(?<=[。！？])(?![」』）)\]”’""])\s*")]
     private static partial Regex SentenceSplit();
 
-    [GeneratedRegex(@"[""'”’)\]]+$")]
+    [GeneratedRegex(@"[""'”’)\]」』）]+$")]
     private static partial Regex TrailingQuotes();
-
-    // 합니다체가 아닌 끝: ~한다/~했다/~이다(~니다 제외), ~요/~죠
-    [GeneratedRegex(@"(?:(?<!니)다|[요죠])[.!?]?$")]
-    private static partial Regex PlainEnding();
 }

@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Html;
 namespace HnPaper.Web.Services;
 
 /// <summary>
-/// 모든 호의 기사에서 검색어를 찾는다. 찾는 곳은 제목(한국어 제목과 원제)과 콘텐츠(중간 페이지 본문 번역본, 번역 전이면 1면 요약이나 원문 설명)다.
 /// 띄어 쓴 낱말마다 제목이나 콘텐츠 어딘가에 들어 있는 기사만 고른다. 대소문자는 가리지 않고, 낱말의 일부만 맞아도 된다("애플"로 "애플이"를 찾는다).
 /// 낱말이 조금 달라도 찾는다.
 /// - 띄어쓰기: "오픈소스"로 "오픈 소스"도 찾는다. 그대로 맞은 것보다 점수를 낮게 준다.
@@ -44,7 +43,7 @@ public sealed class SearchIndex(EditionStore store)
 
     // 낱말 목록은 오타를 고칠 때만 만들고, 호가 바뀌기 전까지 다시 쓴다.
     private readonly Lock _vocabularyLock = new();
-    private Vocabulary? _vocabulary;
+    private readonly Dictionary<Lang, Vocabulary> _vocabularies = [];
 
     /// <summary>검색어를 NFC로 맞추고, 연이은 공백을 하나로 줄이고, 길이를 MaxQueryLength까지로 자른다.</summary>
     public static string Clean(string? query)
@@ -61,7 +60,7 @@ public sealed class SearchIndex(EditionStore store)
     /// <param name="query">Clean을 거친 검색어.</param>
     /// <param name="recent">true면 최신 호 순, false면 정확도(점수) 순.</param>
     /// <param name="page">1부터 센다. 범위를 벗어나면 첫 쪽이나 마지막 쪽으로 맞춘다.</param>
-    public SearchResults Search(string query, bool recent, int page, int pageSize)
+    public SearchResults Search(Lang lang, string query, bool recent, int page, int pageSize)
     {
         var words = query
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -75,9 +74,9 @@ public sealed class SearchIndex(EditionStore store)
         // 본문이 있는 지난 호의 것으로 바꾼다(아침 업데이트 중 번역이 덜 된 호).
         var editions = new List<EditionView>();
         var docs = new Dictionary<long, Doc>();
-        foreach (var info in store.List())
+        foreach (var info in store.List(lang))
         {
-            if (store.Load(info.Date) is not { } edition)
+            if (store.Load(lang, info.Date) is not { } edition)
                 continue;
             editions.Add(edition);
             foreach (var doc in _docs.GetValue(edition, Build))
@@ -91,7 +90,7 @@ public sealed class SearchIndex(EditionStore store)
         var terms = words
             .Select(w => docs.Values.Any(d => FormScore(d, w) > 0)
                 ? new SearchTerm(w)
-                : new SearchTerm(w, Similar(w, VocabularyFor(editions))))
+                : new SearchTerm(w, Similar(w, VocabularyFor(lang, editions))))
             .ToList();
 
         var hits = new List<(Doc Doc, int Score)>();
@@ -154,10 +153,11 @@ public sealed class SearchIndex(EditionStore store)
     }
 
     /// <summary>
-    /// 띄어쓰기를 무시하고 찾아도 되는 꼴. 한글이 든 것은 세 글자 이상, 그 밖(영어 등)은 여섯 글자 이상이다.
     /// 짧은 영어 낱말은 두 낱말에 걸쳐 우연히 맞기 쉬워서("guru stated" 안의 "rust") 뺀다.
     /// </summary>
-    private static bool Loose(string form) => form.Length >= (form.Any(IsHangul) ? 3 : 6);
+    private static bool Loose(string form) => form.Length >= (form.Any(IsCjk) ? 3 : 6);
+
+    private static bool IsCjk(char c) => IsHangul(c) || c is >= 'ぁ' and <= 'ヺ' or >= '一' and <= '鿿';
 
     private static bool IsHangul(char c) => c is >= '가' and <= '힣';
 
@@ -203,11 +203,11 @@ public sealed class SearchIndex(EditionStore store)
 
     // ── 오타 고치기 ──────────────────────────────────────────────
 
-    private Vocabulary VocabularyFor(List<EditionView> editions)
+    private Vocabulary VocabularyFor(Lang lang, List<EditionView> editions)
     {
         lock (_vocabularyLock)
         {
-            if (_vocabulary is { } cached && cached.Editions.SequenceEqual(editions, ReferenceEqualityComparer.Instance))
+            if (_vocabularies.TryGetValue(lang, out var cached) && cached.Editions.SequenceEqual(editions, ReferenceEqualityComparer.Instance))
                 return cached;
 
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -226,7 +226,7 @@ public sealed class SearchIndex(EditionStore store)
                     return new Word(w.Key, Jamo(w.Key, ends), ends, w.Value);
                 })
                 .ToArray();
-            return _vocabulary = new Vocabulary(editions.ToArray(), words);
+            return _vocabularies[lang] = new Vocabulary(editions.ToArray(), words);
         }
     }
 
@@ -469,7 +469,6 @@ public sealed record SearchTerm(string Text, IReadOnlyList<string>? Similar = nu
     public IReadOnlyList<string> Forms { get; } = Similar ?? [Text];
 }
 
-/// <param name="Title">찾은 한국어 제목(NFC). 번역 전이면 원제.</param>
 /// <param name="Original">원제(NFC).</param>
 /// <param name="Snippet">콘텐츠에서 검색어 앞뒤를 잘라 낸 한 줄.</param>
 public sealed record SearchHit(StoryView Story, string Title, string Original, string Snippet);

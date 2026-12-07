@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- macOS에서 .NET 기본 TLS(SecureTransport)는 TLS 1.2까지라 TLS 1.3만 받는 서버에 "bad protocol version"으로 접속하지 못한다
+         (예: ladybird.org의 대표 이미지). .NET 10의 옵트인 스위치로 Network.framework를 써서 TLS 1.3을 연다. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseNetworkFramework" Value="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 기사 공유 이미지(OgImageMaker)를 그리는 글꼴 -->
     <None Include="Fonts\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

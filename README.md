@@ -1,48 +1,52 @@
 # Hacker News(paper)
 
-전날 Hacker News의 상위 30개 글을 매일 아침 한국어로 번역해, 신문 1면처럼 보여 주는 사이트입니다.<br>
-ASP.NET으로 개발되었습니다.
+English · [简体中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-- 사이트 : https://news.uvucorp.com
+A site that translates the previous day's top 30 Hacker News stories into Chinese, Japanese and Korean every morning and shows them like the front page of a newspaper.<br>
+Built with ASP.NET.
 
-![Screenshot1](src/screenshots/screenshot_main.png)
+- Site: https://news.uvucorp.com
 
-## 왜 만들었는가
+![Front page](src/screenshots/screenshot_main.png)
 
-Hacker News에 자주 접속하며 상시 변동되는 신규 글들에 시간을 쓰지 않기 위해 개발되었습니다. <br>
-매일 아침 배송되는 신문처럼 한 번만 업데이트되며 빠르게 읽을 수 있도록 신문 형태의 레이아웃을 제공합니다.
+## Why it was built
 
-- 품질이 높은 글 선정을 위해 전날 기준으로 고정된 HN의 past 탭을 이용해 글을 수집합니다.
-- 본문과 댓글을 요약해 핵심 내용과 인사이트를 (최대한) 빠르게 알 수 있도록 구현했습니다, 번역과 요약의 경우 더 나은 품질을 위해 계속 프롬프트를 조정할 예정입니다.
+It was built to stop visiting Hacker News again and again and spending time on a list of new stories that never stops changing.<br>
+Like a newspaper delivered each morning, it is updated only once a day, and the newspaper layout makes it quick to read.
 
-## 구성 요소
+- To pick high-quality stories, it collects them from HN's past tab, where the previous day's ranking is fixed.
+- It summarizes each article and its comments so that the key points and insights can be taken in as quickly as possible. The prompts will keep being adjusted to improve the translations and summaries.
 
-![Screenshot2](src/screenshots/screenshot_middle.png)
+## What's in it
 
-- 1면: HN 사이트의 순위대로 기사를 보여줍니다. HN 순위 외에 포인트순, 댓글순으로도 차트를 제공합니다.
-- 기사 페이지: 기사를 누르면 원문으로 가기 전 중간 페이지가 열립니다. 원문 요약과 HN 댓글 번역이 나오고, 제목 또는 하단의 링크를 눌러 원문으로 이동할 수 있습니다.
-- 댓글란: HN 댓글란과 같은 순서로 상위 30개 댓글을 번역합니다. 같은 댓글에 달린 답글은 3개까지만 포함합니다.
+![Story page](src/screenshots/screenshot_middle.png)
 
-## 페이지 업데이트
+- Front page: shows the stories in HN rank order. Besides the HN ranking, there are also charts by points and by number of comments.
+- Story page: clicking a story opens an in-between page before the source. It shows a summary of the source article and the translated HN comments, and the title or the link at the bottom leads to the source.
+- Comments: the top 30 comments are translated in the same order as the HN thread. At most 2 replies to any one comment are included.
 
-Claude Code에서 `/hn-paper-update` 프롬프트 실행 시 기사 업데이트를 실행합니다.
+## Updating the pages
 
-### 예시
+Running `/hn-paper-update` in Claude Code updates the stories.
+
+### Examples
 ```
-// 최신 날짜의 호 생성
+// Build the edition for the latest date
 /hn-paper-update
 
-// 특정 호 재생성
+// Rebuild a specific edition (also used to add Japanese and Chinese to a past edition that only has Korean)
 /hn-paper-update 2026-10-04
 
-// 특정 페이지 재생성
+// Rebuild a specific page
 /hn-paper-update 2026-10-04 49942706
 ```
 
-## 참고
+## Notes
 
-- 이 사이트는 Hacker News의 글 번역과 요약을 제공합니다. 각 글의 저작권은 원 출처에 있습니다.
-- Show HN, 포인트가 50점 미만인 글, 앞 순위 글과 같은 원문을 가리키는 중복 글은 제외한 뒤 글을 수집합니다.
-- 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)를 사용합니다.
+- This site provides translations and summaries of Hacker News stories. The copyright of each story belongs to its original source.
+- Show HN posts, stories with fewer than 50 points, and duplicates that point to the same source as a higher-ranked story are left out when stories are collected.
 
-라이선스: MIT
+## License
+
+- Source code: [MIT](LICENSE)
+- Bundled fonts: Pretendard and Sarasa Gothic SC are under the [SIL Open Font License 1.1](https://openfontlicense.org).

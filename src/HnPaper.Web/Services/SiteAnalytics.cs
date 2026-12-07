@@ -19,8 +19,10 @@ public sealed partial class SiteAnalytics : IDisposable
     private const int WeekDays = 7;
     private const string CookieName = "hnp_vid";
     private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
-    // Grafana 대시보드(~/.local/grafana/hn-paper.build.py)가 이 속성으로 내 기기 몫을 뺀다. 이름·값을 바꾸면 거기도 바꿔야 한다.
+    // Grafana 대시보드(~/.local/grafana/hn-paper.build.py)가 이 두 속성과 hnpaper.owners 지표 이름으로 내 기기 몫을 뺀다.
+    // 이름·값을 바꾸면 거기도 바꿔야 한다.
     private static readonly KeyValuePair<string, object?> SelfTag = new("visitor.self", "1");
+    private const string VisitorIdTag = "visitor.id";
 
     private readonly EditionStore _store;
     private readonly byte[] _salt;
@@ -40,6 +42,7 @@ public sealed partial class SiteAnalytics : IDisposable
     private readonly Counter<long> _notFound;
     private readonly Counter<long> _clicks;
     private readonly Counter<long> _depth;
+    private readonly Counter<long> _active;
     private readonly Counter<long> _env;
     private readonly Counter<long> _unverified;
 
@@ -75,10 +78,21 @@ public sealed partial class SiteAnalytics : IDisposable
         _notFound = _meter.CreateCounter<long>("hnpaper.not_found", "{request}", "404 응답");
         _clicks = _meter.CreateCounter<long>("hnpaper.outbound.clicks", "{click}", "바깥 링크 클릭");
         _depth = _meter.CreateCounter<long>("hnpaper.read.depth", "{page}", "기사 페이지를 떠날 때까지 내려 본 정도(%)");
+        _active = _meter.CreateCounter<long>("hnpaper.active.time", "s", "탭이 보이고 마지막 입력 뒤 30초 안이던 시간");
         _env = _meter.CreateCounter<long>("hnpaper.visitors.env", "{visitor}", "방문자의 브라우저 시간대·언어(하루 한 번)");
         _unverified = _meter.CreateCounter<long>("hnpaper.unverified.renders", "{view}", "자바스크립트 확인 전 브라우저 요청");
         _meter.CreateObservableGauge<long>("hnpaper.visitors.today", () => { var c = Counts(); return Split(c.Daily, c.SelfDaily); }, "{visitor}", "오늘 순 방문자");
         _meter.CreateObservableGauge<long>("hnpaper.visitors.week", () => { var c = Counts(); return Split(c.Weekly, c.SelfWeekly); }, "{visitor}", "최근 7일 순 방문자");
+        _meter.CreateObservableGauge<long>("hnpaper.owners", Owners, "{device}", "내 기기로 등록한 방문자 ID");
+    }
+
+    // 속성 없는 값(등록 수)은 목록이 비어도 매번 보낸다. 안 보내면 대시보드가 그 전 목록을 마지막 목록으로 잡는다.
+    private IEnumerable<Measurement<long>> Owners()
+    {
+        var owners = _owners;
+        yield return new(owners.Count);
+        foreach (var id in owners)
+            yield return new(1, new KeyValuePair<string, object?>(VisitorIdTag, id));
     }
 
     private static void WritePrivate(string path, byte[] bytes)
@@ -91,8 +105,12 @@ public sealed partial class SiteAnalytics : IDisposable
     // 내 기기 몫을 따로 보내 대시보드가 빼거나 더할 수 있게 한다. 둘을 더하면 사이트에 보이는 수와 같다.
     private static Measurement<long>[] Split(int all, int self) => [new(all - self), new(self, SelfTag)];
 
-    private static TagList Mark(TagList tags, bool self)
+    // visitor.id는 visits.db의 visitor와 같은 값이다. 이 속성 때문에 속성 조합이 사람 수만큼 늘어난다.
+    // OTel SDK는 내보내기 한 번(1분)에 지표당 2000조합을 넘으면 otel.metric.overflow로 묶는다.
+    private static TagList Mark(TagList tags, string? id, bool self)
     {
+        if (id is not null)
+            tags.Add(VisitorIdTag, id);
         if (self)
             tags.Add(SelfTag);
         return tags;
@@ -134,19 +152,22 @@ public sealed partial class SiteAnalytics : IDisposable
             });
         }
 
+        // 뒤의 LangRouting이 언어 접두어(/jp, /cn)를 떼므로 그 전에 읽는다. 브라우저 비콘이 보내는 location.pathname과 같은 값이어야
+        // page_views의 (day, path, visitor)가 서로 맞는다.
+        var path = http.Request.Path.Value ?? "/";
+
         await next(http);
 
-        var path = http.Request.Path.Value ?? "/";
         var status = http.Response.StatusCode;
         try
         {
             if (!person)
-                RecordCrawl(CrawlerName(agent), status, PageType(path), self: false);
+                RecordCrawl(CrawlerName(agent), status, PageType(path), id: null, self: false);
             if (status == StatusCodes.Status404NotFound)
-                RecordNotFound(path, bot: !person, self);
+                RecordNotFound(path, bot: !person, id, self);
             if (id is not null && IsPage(http.Response) && RecordView(http, id, path, agent, self)
                 && http.Items[SearchItem] is (string query, int results))
-                RecordSearch(query, results, self);
+                RecordSearch(query, results, id, self);
         }
         catch (SqliteException)
         {
@@ -160,7 +181,8 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private async Task<int> ReadBeaconAsync(HttpContext http)
     {
-        if (PublicAddress(http) is null || !IsPerson(http.Request.Headers.UserAgent.ToString()))
+        var agent = http.Request.Headers.UserAgent.ToString();
+        if (PublicAddress(http) is not { } address || !IsPerson(agent))
             return StatusCodes.Status204NoContent;
         if (http.Request.ContentLength is > 2048)
             return StatusCodes.Status400BadRequest;
@@ -177,24 +199,29 @@ public sealed partial class SiteAnalytics : IDisposable
         if (beacon?.Path is not { } path || path.Length > 200 || PageType(path) is "other")
             return StatusCodes.Status400BadRequest;
 
-        var self = IsSelf(http.Request);
+        var id = Identify(http, address, agent);
+        var self = _owners.Contains(id);
         try
         {
             switch (beacon.T)
             {
                 case "click" when beacon.Kind is "original" or "hn" or "external"
                                   && beacon.Host is { Length: > 0 and <= 100 } host && HostPattern().IsMatch(host):
-                    RecordClick(path, beacon.Kind, host.ToLowerInvariant(), self);
+                    RecordClick(path, beacon.Kind, host.ToLowerInvariant(), id, self);
                     return StatusCodes.Status204NoContent;
                 case "depth" when beacon.Depth is 0 or 25 or 50 or 75 or 100 && PageType(path) == "story":
-                    RecordDepth(path, beacon.Depth.Value, self);
+                    RecordDepth(path, beacon.Depth.Value, id, self);
+                    return StatusCodes.Status204NoContent;
+                // 브라우저는 한 번에 3600초까지만 보낸다(_Layout.cshtml).
+                case "active" when beacon.Seconds is >= 1 and <= 3600:
+                    RecordActive(path, beacon.Seconds.Value, id, self);
                     return StatusCodes.Status204NoContent;
                 case "view" when http.Request.Cookies[CookieName] is { } visitor && IdPattern().IsMatch(visitor)
                                  && (beacon.Tz is null || (beacon.Tz.Length <= 40 && TimeZonePattern().IsMatch(beacon.Tz)))
                                  && (beacon.Lang is null || (beacon.Lang.Length <= 35 && LanguagePattern().IsMatch(beacon.Lang)))
                                  && (beacon.Ref is null || beacon.Ref.Length <= 500):
                     if (beacon.Wd == true || beacon.Tz is null or "UTC" || beacon.Tz.StartsWith("Etc/", StringComparison.Ordinal))
-                        RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), self);
+                        RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), visitor, self);
                     else
                         Verify(http, visitor, path, beacon.Tz, beacon.Lang ?? "", beacon.Ref ?? "", self);
                     return StatusCodes.Status204NoContent;
@@ -208,7 +235,7 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, int? Depth, string? Tz, string? Lang, bool? Wd, string? Ref);
+    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref);
     private static readonly JsonSerializerOptions BeaconJson = new() { PropertyNameCaseInsensitive = true };
 
     [GeneratedRegex(@"^[A-Za-z0-9.-]+$")]
@@ -264,23 +291,28 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private string TitleFor(string path)
     {
-        if (StoryParts().Match(path) is not { Success: true } match || !long.TryParse(match.Groups[2].Value, out var id))
+        var (lang, rest) = LangRouting.Split(path);
+        if (StoryParts().Match(rest) is not { Success: true } match || !long.TryParse(match.Groups[2].Value, out var id))
             return "";
-        return _store.Load(match.Groups[1].Value)?.All.FirstOrDefault(s => s.Raw.Id == id)?.Title ?? "";
+        return _store.Load(lang, match.Groups[1].Value)?.All.FirstOrDefault(s => s.Raw.Id == id)?.Title ?? "";
     }
 
-    private static string PageType(string path) => path switch
+    private static string PageType(string path)
     {
-        "/" => "front",
-        "/search" => "search",
-        "/editions" => "editions",
-        "/sitemap.xml" => "sitemap",
-        "/robots.txt" => "robots",
-        _ when EditionPath().IsMatch(path) => "edition",
-        _ when StoryPath().IsMatch(path) => "story",
-        _ when OgPath().IsMatch(path) => "og-image",
-        _ => "other",
-    };
+        var rest = LangRouting.Split(path).Path;
+        return rest switch
+        {
+            "/" => "front",
+            "/search" => "search",
+            "/editions" => "editions",
+            "/sitemap.xml" => "sitemap",
+            "/robots.txt" => "robots",
+            _ when EditionPath().IsMatch(rest) => "edition",
+            _ when StoryPath().IsMatch(rest) => "story",
+            _ when OgPath().IsMatch(rest) => "og-image",
+            _ => "other",
+        };
+    }
 
     private static readonly (string Suffix, string Name)[] Sources =
     [
@@ -426,7 +458,7 @@ public sealed partial class SiteAnalytics : IDisposable
             CountPageView(path, device, first, self,
                 new Reader(id, country, location.Region, location.RegionCode, location.City, history.Days, history.First));
         else
-            _unverified.Add(1, Mark(new TagList { { "country", country }, { "page.type", PageType(path) }, { "device", device } }, self));
+            _unverified.Add(1, Mark(new TagList { { "country", country }, { "page.type", PageType(path) }, { "device", device } }, id, self));
         return verified;
     }
 
@@ -482,14 +514,14 @@ public sealed partial class SiteAnalytics : IDisposable
         {
             { "source", v.Source }, { "device", v.Device }, { "country", v.Country }, { "visitor.type", v.Returning ? "returning" : "new" },
             { "region", v.Region }, { "region.code", v.RegionCode }, { "city", v.City }, { "counting", "js" },
-        }, self));
+        }, visitor, self));
         var tzCountry = TimeZoneCountries.GetValueOrDefault(tz, "unknown");
         var match = v.Country == "unknown" || tzCountry == "unknown" ? "unknown" : v.Country == tzCountry ? "same" : "different";
         _env.Add(1, Mark(new TagList
         {
             { "ip.country", v.Country }, { "tz.country", tzCountry }, { "browser.timezone", tz },
             { "language", lang.Split('-')[0].ToLowerInvariant() }, { "location.match", match }, { "counting", "js" },
-        }, self));
+        }, visitor, self));
         CountPageView(path, v.Device, firstToday: true, self, new Reader(visitor, v.Country, v.Region, v.RegionCode, v.City, history.Days, history.First));
     }
 
@@ -515,33 +547,33 @@ public sealed partial class SiteAnalytics : IDisposable
     private readonly record struct Reader(string Id, string Country, string Region, string RegionCode, string City, int Days, string First);
 
     // Grafana "최근에 읽힌 페이지" 표가 visitor.id로 읽은 사람을 가르고, country·region·region.code·city와 visitor.days·visitor.first로
-    // 그 사람의 지역·리텐션을 보인다. visitor.id는 visits.db의 visitor와 같은 값이다.
-    // visitor.id 때문에 속성 조합이 사람 수만큼 늘어난다. OTel SDK는 내보내기 한 번(1분)에 지표당 2000조합을 넘으면 otel.metric.overflow로 묶는다.
+    // 그 사람의 지역·리텐션을 보인다.
     private void CountPageView(string path, string device, bool firstToday, bool self, Reader reader)
     {
         var tags = Mark(new TagList
         {
             { "page.type", PageType(path) }, { "page.path", Trim(path, 200) }, { "page.title", TitleFor(path) },
-            { "device", device }, { "visitor.id", reader.Id }, { "visitor.days", reader.Days }, { "visitor.first", reader.First },
+            { "page.lang", LangRouting.Split(path).Lang.Code },
+            { "device", device }, { "visitor.days", reader.Days }, { "visitor.first", reader.First },
             { "country", reader.Country }, { "region", reader.Region }, { "region.code", reader.RegionCode }, { "city", reader.City },
             { "counting", "js" },
-        }, self);
+        }, reader.Id, self);
         _pageViews.Add(1, tags);
         if (firstToday)
             _pageVisitors.Add(1, tags);
     }
 
-    private void RecordCrawl(string crawler, int status, string pageType, bool self)
+    private void RecordCrawl(string crawler, int status, string pageType, string? id, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO crawls (day, crawler, status, page_type, requests) VALUES ($day, $crawler, $status, $type, 1)
                 ON CONFLICT (day, crawler, status, page_type) DO UPDATE SET requests = requests + 1
                 """, ("$day", Today()), ("$crawler", crawler), ("$status", status), ("$type", pageType));
-        _crawls.Add(1, Mark(new TagList { { "crawler.name", crawler }, { "http.response.status_code", status }, { "page.type", pageType } }, self));
+        _crawls.Add(1, Mark(new TagList { { "crawler.name", crawler }, { "http.response.status_code", status }, { "page.type", pageType } }, id, self));
     }
 
-    private void RecordNotFound(string path, bool bot, bool self)
+    private void RecordNotFound(string path, bool bot, string? id, bool self)
     {
         var trimmed = Trim(path, 200);
         lock (_gate)
@@ -549,37 +581,48 @@ public sealed partial class SiteAnalytics : IDisposable
                 INSERT INTO not_found (day, path, bot, hits) VALUES ($day, $path, $bot, 1)
                 ON CONFLICT (day, path, bot) DO UPDATE SET hits = hits + 1
                 """, ("$day", Today()), ("$path", trimmed), ("$bot", bot ? 1 : 0));
-        _notFound.Add(1, Mark(new TagList { { "url.path", trimmed }, { "client.kind", bot ? "bot" : "person" } }, self));
+        _notFound.Add(1, Mark(new TagList { { "url.path", trimmed }, { "client.kind", bot ? "bot" : "person" } }, id, self));
     }
 
-    private void RecordSearch(string query, int results, bool self)
+    private void RecordSearch(string query, int results, string id, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO searches (day, query, results, count) VALUES ($day, $query, $results, 1)
                 ON CONFLICT (day, query) DO UPDATE SET results = excluded.results, count = count + 1
                 """, ("$day", Today()), ("$query", query), ("$results", results));
-        _searches.Add(1, Mark(new TagList { { "search.query", query }, { "search.results", results }, { "counting", "js" } }, self));
+        _searches.Add(1, Mark(new TagList { { "search.query", query }, { "search.results", results }, { "counting", "js" } }, id, self));
     }
 
-    private void RecordClick(string path, string kind, string host, bool self)
+    private void RecordClick(string path, string kind, string host, string id, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO clicks (day, path, kind, host, count) VALUES ($day, $path, $kind, $host, 1)
                 ON CONFLICT (day, path, kind, host) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$kind", kind), ("$host", host));
-        _clicks.Add(1, Mark(new TagList { { "link.kind", kind }, { "link.host", host }, { "page.path", path } }, self));
+        _clicks.Add(1, Mark(new TagList { { "link.kind", kind }, { "link.host", host }, { "page.path", path } }, id, self));
     }
 
-    private void RecordDepth(string path, int depth, bool self)
+    private void RecordDepth(string path, int depth, string id, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO read_depth (day, path, depth, count) VALUES ($day, $path, $depth, 1)
                 ON CONFLICT (day, path, depth) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$depth", depth));
-        _depth.Add(1, Mark(new TagList { { "page.path", path }, { "read.depth", depth } }, self));
+        _depth.Add(1, Mark(new TagList { { "page.path", path }, { "read.depth", depth } }, id, self));
+    }
+
+    // Grafana 대시보드가 page.path·visitor.id로 독자별·기사별 활성 시간을 보인다.
+    private void RecordActive(string path, int seconds, string id, bool self)
+    {
+        lock (_gate)
+            Execute("""
+                INSERT INTO active_time (day, path, visitor, seconds) VALUES ($day, $path, $visitor, $seconds)
+                ON CONFLICT (day, path, visitor) DO UPDATE SET seconds = seconds + excluded.seconds
+                """, ("$day", Today()), ("$path", path), ("$visitor", id), ("$seconds", seconds));
+        _active.Add(seconds, Mark(new TagList { { "page.type", PageType(path) }, { "page.path", path } }, id, self));
     }
 
     public (int Today, int Week) VisitorCounts()
@@ -684,6 +727,9 @@ public sealed partial class SiteAnalytics : IDisposable
             CREATE TABLE IF NOT EXISTS read_depth (
                 day TEXT NOT NULL, path TEXT NOT NULL, depth INTEGER NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, depth)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS active_time (
+                day TEXT NOT NULL, path TEXT NOT NULL, visitor TEXT NOT NULL, seconds INTEGER NOT NULL,
+                PRIMARY KEY (day, path, visitor)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS owners (visitor TEXT NOT NULL PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
             """);
         var columns = new HashSet<string>(StringComparer.Ordinal);

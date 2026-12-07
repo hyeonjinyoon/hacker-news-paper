@@ -9,9 +9,7 @@ using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
-// CLI: `dotnet run -- collect`, `collect-items <yyyy-MM-dd>`, `collect-thumbs <yyyy-MM-dd>`, `collect-fill <yyyy-MM-dd>`,
-// `recollect <yyyy-MM-dd>`, `reuse <yyyy-MM-dd>`, `merge-comments <yyyy-MM-dd> <id>`, `validate [yyyy-MM-dd] [id ...]`
-if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate")
+if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate" or "read-page")
     return await Cli.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -40,7 +38,6 @@ if (!builder.Environment.IsDevelopment())
             }));
 }
 
-// 한글을 &#xAC70; 같은 엔티티로 바꾸지 않고 그대로 출력한다(HTML이 크게 줄어든다). HTML 특수문자는 그대로 인코딩된다.
 builder.Services.Configure<WebEncoderOptions>(o => o.TextEncoderSettings = new TextEncoderSettings(UnicodeRanges.All));
 
 // HTML·CSS를 Brotli/Gzip으로 압축해 보낸다. 페이지에 비밀 정보가 없어 압축해도 안전하다.
@@ -86,21 +83,34 @@ if (!app.Environment.IsDevelopment())
 {
     app.Use((http, next) => analytics.TrackAsync(http, next));
 }
+// 라우팅보다 먼저 언어 접두어(/jp, /cn)를 떼어, 아래의 페이지·og.jpg·/latest가 언어마다 따로 경로를 두지 않아도 되게 한다.
+// 방문자 집계보다는 뒤에 둔다(집계는 접두어가 붙은 원래 경로를 적는다).
+var editions = app.Services.GetRequiredService<EditionStore>();
+app.Use((http, next) => LangRouting.HandleAsync(http, next, editions));
 app.UseRouting();
 app.MapRazorPages();
+app.MapPost("/lang", LangRouting.ChooseAsync);
 
 // 기사 페이지의 공유 이미지(og:image). 처음 요청할 때 그려 저장해 두고 그 파일을 준다.
 // 주소의 v가 지금 내용으로 만든 key와 같으면 그 주소의 내용은 바뀌지 않으므로 1년 캐시한다.
 // 링크 미리보기를 만드는 서비스 가운데 HEAD로 먼저 확인하는 곳이 있어 HEAD도 받는다.
 app.MapMethods("/{date}/{id:long}/og.jpg", [HttpMethods.Get, HttpMethods.Head], (string date, long id, string? v, HttpContext http, EditionStore store, OgImageMaker og) =>
 {
-    var story = store.Load(date)?.All.FirstOrDefault(s => s.Raw.Id == id);
+    var story = store.Load(http.Language(), date)?.All.FirstOrDefault(s => s.Raw.Id == id);
     if (story is null)
         return Results.NotFound();
 
     var key = og.Key(story);
     http.Response.Headers.CacheControl = v == key ? "public, max-age=31536000, immutable" : "public, max-age=3600";
     return Results.File(og.GetOrCreate(story, key), "image/jpeg");
+});
+
+app.MapGet("/latest", (HttpContext http, EditionStore store) =>
+{
+    http.Response.Headers.CacheControl = "no-store";
+    var lang = http.Language();
+    var date = store.LatestDate(lang);
+    return Results.Json(new { date, complete = date is not null && store.Load(lang, date)?.IsComplete(DateTime.UtcNow) == true });
 });
 
 app.MapPost("/b", analytics.BeaconAsync);

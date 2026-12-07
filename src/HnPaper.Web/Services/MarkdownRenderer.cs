@@ -27,15 +27,24 @@ public static class MarkdownRenderer
         .UseFootnotes()
         .Build();
 
-    public static IHtmlContent Render(string? markdown) => Render(markdown, Pipeline);
+    public sealed record BodyHtml(IHtmlContent Text, IHtmlContent? Notes);
 
-    public static IHtmlContent RenderBody(string? markdown) => Render(markdown, BodyPipeline);
+    public static IHtmlContent Render(string? markdown) =>
+        string.IsNullOrWhiteSpace(markdown) ? HtmlString.Empty : ToHtml(Parse(markdown, Pipeline), Pipeline);
 
-    private static IHtmlContent Render(string? markdown, MarkdownPipeline pipeline)
+    public static BodyHtml RenderBody(string? markdown)
     {
         if (string.IsNullOrWhiteSpace(markdown))
-            return HtmlString.Empty;
+            return new(HtmlString.Empty, null);
 
+        var document = Parse(markdown, BodyPipeline);
+        var notes = document.Descendants<FootnoteGroup>().FirstOrDefault();
+        notes?.Parent?.Remove(notes);
+        return new(ToHtml(document, BodyPipeline), notes is null ? null : ToHtml(notes, BodyPipeline));
+    }
+
+    private static MarkdownDocument Parse(string markdown, MarkdownPipeline pipeline)
+    {
         var document = Markdown.Parse(markdown, pipeline);
         foreach (var link in document.Descendants<LinkInline>())
         {
@@ -52,12 +61,16 @@ public static class MarkdownRenderer
         }
 
         MoveFootnoteBackLinksToFront(document);
+        return document;
+    }
 
+    private static IHtmlContent ToHtml(MarkdownObject markdown, MarkdownPipeline pipeline)
+    {
         using var writer = new StringWriter();
         var renderer = new HtmlRenderer(writer);
         pipeline.Setup(renderer);
         renderer.ObjectRenderers.ReplaceOrAdd<HtmlFootnoteLinkRenderer>(new FootnoteLinkRenderer());
-        renderer.Render(document);
+        renderer.Render(markdown);
         writer.Flush();
         return new HtmlString(writer.ToString());
     }

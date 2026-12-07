@@ -9,15 +9,13 @@ namespace HnPaper.Web.Services;
 
 /// <summary>
 /// 기사 페이지를 공유할 때 보이는 이미지(og:image, 1200×630 JPEG).
-/// 사이트 공유 이미지(wwwroot/og.png)와 같은 지면 모양으로, 마스트헤드와 호 날짜·순위 아래
-/// 왼쪽에 한국어 제목(자리가 남으면 그 아래 한 줄 요약)을, 오른쪽에 대표 이미지와 출처·포인트·댓글 수를 그린다.
-/// 처음 요청할 때 그려 data/img/{date}/{id}-og-{key}.jpg에 저장하고, 다음부터는 그 파일을 준다.
 /// key는 그림에 들어가는 내용으로 만들므로, 제목이 번역되거나 대표 이미지가 바뀌면 key와 주소가 함께 바뀐다.
 /// </summary>
 public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients)
 {
     /// <summary>그리는 규칙을 바꾸면 올린다. key에 들어가므로 저장해 둔 옛 이미지 대신 새로 그린다.</summary>
     private const string Version = "v3";
+    private const int KeyLength = 12;
     public const int Width = 1200;
     public const int Height = 630;
     private const int Quality = 90;
@@ -32,13 +30,16 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     private static readonly SKTypeface ExtraBold = LoadFont("Pretendard-ExtraBold.otf", SKFontStyleWeight.ExtraBold);
     private static readonly SKTypeface Bold = LoadFont("Pretendard-Bold.otf", SKFontStyleWeight.Bold);
     private static readonly SKTypeface SemiBold = LoadFont("Pretendard-SemiBold.otf", SKFontStyleWeight.SemiBold);
-    // Pretendard에 없는 글자(한자, 가나, 이모지 등)를 대신 그릴 시스템 글꼴
-    private static readonly ConcurrentDictionary<(SKTypeface, int), SKTypeface> Fallbacks = new();
+    // Pretendard에 없는 글자(한자, 가나, 이모지 등)를 대신 그릴 시스템 글꼴. 같은 한자도 언어마다 글자 모양이 달라
+    // (直·骨·今 등) 지면 언어에 맞는 글꼴을 고른다.
+    private static readonly ConcurrentDictionary<(SKTypeface, string, int), SKTypeface> Fallbacks = new();
 
     // 제목은 들어가는 가장 큰 크기로 쓴다.
     private static readonly int[] TitleSizes = [64, 60, 56, 52, 48, 44, 40];
     private const float TitleLineHeight = 1.32f;
     private static readonly System.Buffers.SearchValues<char> WordBreaks = System.Buffers.SearchValues.Create("·/-–—");
+    private static readonly System.Buffers.SearchValues<char> NoLineStart = System.Buffers.SearchValues.Create("、。，．！？：；）」』】》〉”’…ーぁぃぅぇぉっゃゅょァィゥェォッャュョ");
+    private static readonly System.Buffers.SearchValues<char> LineEndForbidden = System.Buffers.SearchValues.Create("（「『【《〈“‘");
 
     /// <summary>지금 내용으로 그린 이미지를 가리키는 key. 기사 페이지가 og:image 주소의 ?v=로 쓴다.</summary>
     public string Key(StoryView story)
@@ -47,13 +48,13 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         var stamp = image is null ? 0 : File.GetLastWriteTimeUtc(image).Ticks;
         var text = string.Join('\n', Version, story.Date, story.Raw.Rank, story.Title, story.Summary, story.Raw.Site,
             story.Raw.Points, story.Raw.Comments, image is null ? "" : Path.GetFileName(image), stamp);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..12];
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..KeyLength];
     }
 
     /// <summary>key에 맞는 이미지 파일. 없으면 그려서 저장하고, 같은 기사의 옛 이미지는 지운다.</summary>
     public string GetOrCreate(StoryView story, string key)
     {
-        var path = options.OgPath(story.Date, story.Raw.Id, key);
+        var path = options.OgPath(story.Lang, story.Date, story.Raw.Id, key);
         if (File.Exists(path))
             return path;
 
@@ -66,9 +67,11 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         File.WriteAllBytes(temp, bytes);
         File.Move(temp, path, overwrite: true);
 
-        foreach (var old in Directory.EnumerateFiles(dir, $"{story.Raw.Id}-og-*.jpg"))
+        // 한국어 이름({id}-og-{key}.jpg)의 와일드카드에 다른 언어 이미지({id}-og-ja-{key}.jpg)도 걸리므로, 이름 길이로 이 언어 것만 고른다.
+        var prefix = PaperOptions.OgFilePrefix(story.Lang, story.Raw.Id);
+        foreach (var old in Directory.EnumerateFiles(dir, $"{prefix}*.jpg"))
         {
-            if (old != path)
+            if (old != path && Path.GetFileName(old).Length == prefix.Length + KeyLength + ".jpg".Length)
                 File.Delete(old);
         }
         return path;
@@ -90,35 +93,37 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         canvas.Clear(SKColors.White);
 
         // 마스트헤드: 왼쪽에 로고, 오른쪽에 호 날짜와 순위. 아래에 굵은 괘선.
-        Draw(canvas, "Hacker Newspaper", left, masthead, new TextStyle(ExtraBold, 46, Fg, -0.045f));
-        var rankStyle = new TextStyle(Bold, 24, Fg);
-        var rank = $"{story.Raw.Rank}위";
+        var text = story.Lang.Text;
+        var lang = story.Lang;
+        Draw(canvas, "Hacker Newspaper", left, masthead, new TextStyle(ExtraBold, 46, Fg, lang, -0.045f));
+        var rankStyle = new TextStyle(Bold, 24, Fg, lang);
+        var rank = string.Format(text.Rank, story.Raw.Rank);
         var rankWidth = Measure(rank, rankStyle);
         Draw(canvas, rank, right - rankWidth, masthead, rankStyle);
-        var dateStyle = new TextStyle(SemiBold, 22, Muted);
-        var date = DateOnly.ParseExact(story.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("M월 d일 호", CultureInfo.InvariantCulture);
+        var dateStyle = new TextStyle(SemiBold, 22, Muted, lang);
+        var date = DateOnly.ParseExact(story.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString(text.ShortDateEdition, CultureInfo.InvariantCulture);
         Draw(canvas, date, right - rankWidth - 12 - Measure(date, dateStyle), masthead, dateStyle);
         Fill(canvas, SKRect.Create(left, 124, right - left, 5), Fg);
 
         // 오른쪽: 16:9 대표 이미지와 그 아래 출처, 포인트·댓글 수
         var image = SKRect.Create(right - 432, top, 432, 243);
         DrawCover(canvas, imagePath, image);
-        var siteStyle = new TextStyle(Bold, 25, Fg, -0.01f);
+        var siteStyle = new TextStyle(Bold, 25, Fg, lang, -0.01f);
         Draw(canvas, Ellipsize(story.Raw.Site, siteStyle, image.Width), image.Left, image.Bottom + 48, siteStyle);
         var meta = new List<string>();
         if (story.Raw.Points is { } points)
             meta.Add($"▲ {points}");
         if (story.Raw.Comments is > 0 and var comments)
-            meta.Add($"댓글 {comments}");
+            meta.Add(string.Format(text.Comments, comments));
         if (meta.Count > 0)
-            Draw(canvas, string.Join("   ", meta), image.Left, image.Bottom + 86, new TextStyle(SemiBold, 23, Muted));
+            Draw(canvas, string.Join("   ", meta), image.Left, image.Bottom + 86, new TextStyle(SemiBold, 23, Muted, lang));
 
         // 칸 사이 세로줄
         Fill(canvas, SKRect.Create(image.Left - 24, top, 1, bottom - top), Line);
 
         // 왼쪽: 제목. 글자 윗선을 이미지 윗선에 맞춘다.
         var column = image.Left - 48 - left;
-        var (lines, style) = FitTitle(story.Title, column, bottom - top);
+        var (lines, style) = FitTitle(story.Title, lang, column, bottom - top);
         var baseline = top + style.Size * 0.8f;
         foreach (var line in lines)
         {
@@ -129,7 +134,7 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         // 제목이 짧아 자리가 남으면 1면의 리드처럼 한 줄 요약을 두 줄 이상 넣을 수 있을 때만 그 아래에 쓴다.
         if (story.Summary is { } summary)
         {
-            var summaryStyle = new TextStyle(SemiBold, 27, Sub, -0.02f);
+            var summaryStyle = new TextStyle(SemiBold, 27, Sub, lang, -0.02f);
             var lineHeight = summaryStyle.Size * 1.6f;
             var summaryTop = top + (lines.Count - 1) * style.Size * TitleLineHeight + style.Size + 36;
             var room = (int)((bottom - summaryTop - summaryStyle.Size) / lineHeight) + 1;
@@ -156,17 +161,17 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     }
 
     /// <summary>제목이 칸에 들어가는 가장 큰 크기와 줄. 가장 작은 크기로도 넘치면 들어가는 줄까지 쓰고 말줄임표를 붙인다.</summary>
-    private static (List<string> Lines, TextStyle Style) FitTitle(string title, float width, float height)
+    private static (List<string> Lines, TextStyle Style) FitTitle(string title, Lang lang, float width, float height)
     {
         foreach (var size in TitleSizes)
         {
-            var style = new TextStyle(Bold, size, Fg, -0.03f);
+            var style = new TextStyle(Bold, size, Fg, lang, -0.03f);
             var lines = Wrap(title, style, width);
             if ((lines.Count - 1) * size * TitleLineHeight + size <= height)
-                return (lines, style);
+                return (lang.IsDefault ? lines : Balance(title, style, width, lines), style);
         }
 
-        var smallest = new TextStyle(Bold, TitleSizes[^1], Fg, -0.03f);
+        var smallest = new TextStyle(Bold, TitleSizes[^1], Fg, lang, -0.03f);
         var maxLines = (int)((height - smallest.Size) / (smallest.Size * TitleLineHeight)) + 1;
         var kept = Wrap(title, smallest, width).Take(maxLines).ToList();
         kept[^1] = Ellipsize(kept[^1] + "…", smallest, width);
@@ -176,14 +181,15 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     /// <summary>
     /// 지면처럼 띄어쓰기에서만 줄을 바꾼다(word-break: keep-all). 한 줄보다 긴 낱말("키보드·트랙패드·마우스를")은
     /// 가운뎃점·빗금·붙임표 뒤에서 자르고, 그런 자리가 없을 때만 글자 단위로 자른다.
+    /// 일본어·중국어는 띄어 쓰지 않으므로 한자·가나 사이 어디서나 줄을 바꾼다(지면의 word-break: normal).
     /// </summary>
     private static List<string> Wrap(string text, TextStyle style, float width)
     {
         var lines = new List<string>();
         var line = "";
-        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var (word, spaced) in style.Lang.IsDefault ? text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => (w, true)) : Units(text))
         {
-            var candidate = line.Length == 0 ? word : $"{line} {word}";
+            var candidate = line.Length == 0 ? word : spaced ? $"{line} {word}" : line + word;
             if (Measure(candidate, style) <= width)
             {
                 line = candidate;
@@ -204,6 +210,63 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         }
         if (line.Length > 0)
             lines.Add(line);
+        return lines;
+    }
+
+    private static IEnumerable<(string Text, bool Spaced)> Units(string text)
+    {
+        var unit = new StringBuilder();
+        bool spaced = false, pendingSpace = false, lastWide = false, lastOpening = false;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune))
+            {
+                if (unit.Length > 0)
+                    yield return (unit.ToString(), spaced);
+                unit.Clear();
+                pendingSpace = true;
+                continue;
+            }
+
+            var wide = IsWide(rune);
+            var first = rune.IsBmp ? (char)rune.Value : '\0';
+            if (unit.Length == 0)
+            {
+                spaced = pendingSpace;
+                pendingSpace = false;
+            }
+            else if ((lastWide || wide) && !lastOpening && !NoLineStart.Contains(first))
+            {
+                yield return (unit.ToString(), spaced);
+                unit.Clear();
+                spaced = false;
+            }
+            unit.Append(rune.ToString());
+            lastWide = wide;
+            lastOpening = LineEndForbidden.Contains(first);
+        }
+        if (unit.Length > 0)
+            yield return (unit.ToString(), spaced);
+    }
+
+    // 한자, 가나, 전각 문장 부호. 이 글자들은 Pretendard에 있어도(「」、。 등) 폭이 좁은 한국어용 모양이라 지면 언어의 시스템 글꼴로 그린다.
+    private static bool IsWide(Rune rune) =>
+        rune.Value is >= 0x2E80 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0xFF00 and <= 0xFFEF or >= 0x20000;
+
+    private static List<string> Balance(string text, TextStyle style, float width, List<string> lines)
+    {
+        if (lines.Count < 2)
+            return lines;
+        var (low, high) = (width / 2, width);
+        for (var i = 0; i < 8; i++)
+        {
+            var middle = (low + high) / 2;
+            var candidate = Wrap(text, style, middle);
+            if (candidate.Count == lines.Count)
+                (lines, high) = (candidate, middle);
+            else
+                low = middle;
+        }
         return lines;
     }
 
@@ -231,7 +294,7 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return length;
     }
 
-    private sealed record TextStyle(SKTypeface Typeface, float Size, SKColor Color, float Tracking = 0);
+    private sealed record TextStyle(SKTypeface Typeface, float Size, SKColor Color, Lang Lang, float Tracking = 0);
 
     private static float Measure(string text, TextStyle style) => Draw(null, text, 0, 0, style);
 
@@ -249,10 +312,10 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
             var start = x;
             foreach (var rune in text.EnumerateRunes())
             {
-                var typeface = rune.Value == ' ' || primary.ContainsGlyph(rune.Value)
+                var typeface = rune.Value == ' ' || primary.ContainsGlyph(rune.Value) && (style.Lang.IsDefault || !IsWide(rune))
                     ? style.Typeface
-                    : Fallbacks.GetOrAdd((style.Typeface, rune.Value), key =>
-                        SKFontManager.Default.MatchCharacter(null, key.Item1.FontStyle, ["ko"], key.Item2) ?? key.Item1);
+                    : Fallbacks.GetOrAdd((style.Typeface, style.Lang.HtmlLang, rune.Value), key =>
+                        SKFontManager.Default.MatchCharacter(null, key.Item1.FontStyle, [key.Item2], key.Item3) ?? key.Item1);
                 if (!fonts.TryGetValue(typeface, out var font))
                     fonts[typeface] = font = NewFont(typeface, style.Size);
                 var glyph = rune.ToString();

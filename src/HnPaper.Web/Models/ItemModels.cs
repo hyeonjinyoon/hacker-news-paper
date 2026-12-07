@@ -16,14 +16,11 @@ public sealed record RawThread(long Id, string By, int Replies, string Text);
 /// <param name="Deleted">삭제됐지만 답글이 있어 자리만 남긴 댓글.</param>
 public sealed record RawComment(long Id, long Parent, int Depth, string By, long Time, string? Text, bool Deleted);
 
-/// <summary>기사별 본문 번역본(data/ko/{date}/{id}.json). hn-paper-article 서브에이전트가 쓴다.</summary>
-/// <param name="Body">중간 페이지 본문(마크다운). 외부 기사는 한국어 요약, HN 본문 글은 전문 번역.</param>
-public sealed record KoItem(long Id, string Body);
+public sealed record TranslatedItem(long Id, string Body);
 
-/// <summary>기사별 댓글 번역본(data/ko/{date}/{id}.comments.json). hn-paper-comments 서브에이전트가 쓴다.</summary>
-public sealed record KoComments(long Id, IReadOnlyList<KoComment>? Comments);
+public sealed record TranslatedComments(long Id, IReadOnlyList<TranslatedComment>? Comments);
 
-public sealed record KoComment(long Id, string Text);
+public sealed record TranslatedComment(long Id, string Text);
 
 /// <summary>중간 페이지에 그릴 기사 본문과 댓글.</summary>
 public sealed class ItemView

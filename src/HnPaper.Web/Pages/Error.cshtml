@@ -1,9 +1,13 @@
 @page
 @{
-    ViewData["Title"] = "오류 · Hacker Newspaper";
-    ViewData["NavBase"] = "/";
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Title"] = $"{t.Error} · Hacker Newspaper";
+    ViewData["NavBase"] = lang.Path("/");
+    // 오류 페이지는 /Error로 다시 실행돼 지금 경로가 보던 페이지가 아니다. 언어를 바꾸면 1면으로 보낸다.
+    ViewData["LangPath"] = "/";
 }
 <main class="empty">
-  <p>페이지를 표시하는 중 오류가 났습니다.</p>
-  <p><a href="/">1면으로 돌아가기</a></p>
+  <p>@t.ErrorMessage</p>
+  <p><a href="@lang.Path("/")">@t.BackToFrontPage</a></p>
 </main>

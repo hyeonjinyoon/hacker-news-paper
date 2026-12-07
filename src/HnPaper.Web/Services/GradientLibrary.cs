@@ -14,11 +14,14 @@ namespace HnPaper.Web.Services;
 public sealed class GradientLibrary
 {
     private const string Folder = "img/gradients";
+    // scripts/generate-gradients.py의 SMALL_WIDTH와 같아야 한다.
+    private const string SmallFolder = "800";
     private static readonly HashSet<string> Extensions = [".webp", ".jpg", ".jpeg", ".png", ".avif"];
 
     // Interleave 순서: 이웃한 몇 자리가 색상환에 고르게 흩어져 있다.
     private readonly string[] _files;
     private readonly string[] _versions;
+    private readonly string?[] _smallVersions;
 
     public GradientLibrary(IWebHostEnvironment env)
     {
@@ -27,8 +30,11 @@ public sealed class GradientLibrary
         _files = Directory.Exists(dir)
             ? Interleave(Directory.EnumerateFiles(dir).Where(f => Extensions.Contains(Path.GetExtension(f).ToLowerInvariant())))
             : [];
-        _versions = _files.Select(f => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(f)))[..8]).ToArray();
+        _versions = _files.Select(Version).ToArray();
+        _smallVersions = _files.Select(f => Path.Combine(dir, SmallFolder, Path.GetFileName(f))).Select(f => File.Exists(f) ? Version(f) : null).ToArray();
     }
+
+    private static string Version(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)))[..8];
 
     /// <summary>
     /// 앞에서 받은 기사일수록 서로 색이 멀기 때문에,
@@ -51,8 +57,15 @@ public sealed class GradientLibrary
         }
     }
 
-    public string? UrlFor(StoryView story) =>
-        IndexFor(story) is { } i ? $"/{Folder}/{Path.GetFileName(_files[i])}?v={_versions[i]}" : null;
+    public string? UrlFor(StoryView story, bool small = false)
+    {
+        if (IndexFor(story) is not { } i)
+            return null;
+        var name = Path.GetFileName(_files[i]);
+        return small && _smallVersions[i] is { } version
+            ? $"/{Folder}/{SmallFolder}/{name}?v={version}"
+            : $"/{Folder}/{name}?v={_versions[i]}";
+    }
 
     /// <summary>고른 패널의 파일 경로. 기사 공유 이미지(OgImageMaker)를 그릴 때 쓴다.</summary>
     public string? PathFor(StoryView story) =>

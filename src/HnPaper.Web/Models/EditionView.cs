@@ -1,4 +1,3 @@
-using System.Globalization;
 using HnPaper.Web.Services;
 
 namespace HnPaper.Web.Models;
@@ -6,6 +5,7 @@ namespace HnPaper.Web.Models;
 /// <summary>수집본과 번역본을 합친, 화면에 그릴 기사 하나.</summary>
 public sealed class StoryView
 {
+    public required Lang Lang { get; init; }
     public required string Date { get; init; }
     public required RawStory Raw { get; init; }
     public required string Title { get; init; }
@@ -17,16 +17,13 @@ public sealed class StoryView
     public string? Body { get; init; }
 
     /// <summary>기사를 누르면 가는 중간 페이지. 원문 링크는 그 페이지에 있다.</summary>
-    public string Href => $"/{Date}/{Raw.Id}";
+    public string Href => Lang.Path($"/{Date}/{Raw.Id}");
     public string SourceUrl => Raw.Url;
     public string HnUrl => $"https://news.ycombinator.com/item?id={Raw.Id}";
     public bool IsSelfPost => Raw.Url == HnUrl;
     /// <summary>대표 이미지. WebP로 압축해 둔 파일(원본 크기)이 있으면 /thumbs/, 없으면 원본 og 이미지 주소.</summary>
     public string? ImageUrl { get; init; }
-    /// <summary>1면 썸네일(800px로 줄인 것). 압축해 둔 파일이 없으면 ImageUrl과 같다.</summary>
     public string? ImageSmallUrl { get; init; }
-    /// <summary>압축해 둔 파일이 있을 때만 쓰는 1면 썸네일의 srcset. 폭은 파일의 실제 폭이다.</summary>
-    public string? ImageSrcset { get; init; }
     public bool HasImage => !string.IsNullOrEmpty(ImageUrl);
     /// <summary>대표 이미지 대신(또는 그 밑에) 까는 그라데이션 패널의 번호. 호를 읽을 때 GradientLibrary.Assign이 정한다.</summary>
     public int? Panel { get; set; }
@@ -41,14 +38,18 @@ public sealed record EditionInfo(string Date, bool Translated);
 /// </summary>
 public sealed class EditionView
 {
-    private static readonly CultureInfo Korean = CultureInfo.GetCultureInfo("ko-KR");
-
+    public required Lang Lang { get; init; }
     public required string Date { get; init; }
     public required DateTimeOffset CollectedAt { get; init; }
     /// <summary>기사를 가져온 HN 과거 1면의 날짜(UTC). 메인 1면에서 수집한 예전 호는 null.</summary>
     public string? Day { get; init; }
     public required bool Translated { get; init; }
     public required IReadOnlyList<StoryView> All { get; init; }
+
+    public DateTime ChangedAt { get; set; }
+
+    public bool IsComplete(DateTime utcNow) =>
+        Translated && (All.All(s => s.Body is not null) || utcNow - ChangedAt >= TimeSpan.FromMinutes(10));
 
     /// <summary>1위: 1면 톱</summary>
     public StoryView? Hero { get; set; }
@@ -82,14 +83,16 @@ public sealed class EditionView
     public IEnumerable<StoryView> ByComments =>
         All.Where(s => s.Raw.Comments > 0).OrderByDescending(s => s.Raw.Comments).Take(5);
 
+    public string Href => Lang.Path($"/{Date}");
+
     public string DateLabel
     {
         get
         {
             var at = TimeZoneInfo.ConvertTime(CollectedAt, Kst.Zone);
-            var date = at.ToString("yyyy년 M월 d일 dddd", Korean);
+            var date = at.ToString(Lang.Text.DateFormat, Lang.Culture);
             return Day is null
-                ? $"{date} · {at.ToString("tt h시", Korean)} 기준"
+                ? string.Format(Lang.Text.AsOf, date, at.ToString(Lang.Text.HourFormat, Lang.Culture))
                 : date;
         }
     }

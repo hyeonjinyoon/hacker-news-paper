@@ -12,17 +12,17 @@ namespace HnPaper.Web.Services;
 public sealed record PaperOptions(string DataDirectory)
 {
     public string RawDirectory => Path.Combine(DataDirectory, "raw");
-    public string KoDirectory => Path.Combine(DataDirectory, "ko");
+    public string LangDirectory(Lang lang) => Path.Combine(DataDirectory, lang.Code);
 
     public string RawPath(string date) => Path.Combine(RawDirectory, date + ".json");
-    public string KoPath(string date) => Path.Combine(KoDirectory, date + ".json");
+    public string TitlesPath(Lang lang, string date) => Path.Combine(LangDirectory(lang), date + ".json");
 
     // 기사별 파일: 댓글 수집본, 중간 페이지 본문 번역본, 댓글 번역본
     public string RawItemPath(string date, long id) => Path.Combine(RawDirectory, date, id + ".json");
-    public string KoItemPath(string date, long id) => Path.Combine(KoDirectory, date, id + ".json");
-    public string KoCommentsPath(string date, long id) => Path.Combine(KoDirectory, date, id + ".comments.json");
+    public string BodyPath(Lang lang, string date, long id) => Path.Combine(LangDirectory(lang), date, id + ".json");
+    public string CommentsPath(Lang lang, string date, long id) => Path.Combine(LangDirectory(lang), date, id + ".comments.json");
     // hn-paper-comments가 새로 번역한 댓글만 잠깐 담는 파일. merge-comments가 댓글 번역본에 합치고 지운다.
-    public string KoNewCommentsPath(string date, long id) => Path.Combine(KoDirectory, date, id + ".comments.new.json");
+    public string NewCommentsPath(Lang lang, string date, long id) => Path.Combine(LangDirectory(lang), date, id + ".comments.new.json");
 
     // WebP로 압축해 저장한 대표 이미지: 원본 크기는 data/img/{date}/{id}-{버전}.webp, 1면 썸네일은 {id}-{폭}-{버전}.webp.
     // 사이트는 /thumbs/로 제공한다. 형식 버전이 파일 이름에 들어 있어, 규칙을 바꾸면 주소도 바뀌고 캐시된 옛 이미지가 쓰이지 않는다.
@@ -30,23 +30,27 @@ public sealed record PaperOptions(string DataDirectory)
     public string ThumbPath(string date, long id, int? width = null) => Path.Combine(ThumbDirectory, date, ThumbFileName(id, width));
     public static string ThumbFileName(long id, int? width = null) =>
         width is null ? $"{id}-{ThumbnailMaker.Version}.webp" : $"{id}-{width}-{ThumbnailMaker.Version}.webp";
-    // 기사 공유 이미지: data/img/{date}/{id}-og-{key}.jpg. 요청이 오면 OgImageMaker가 그려 둔다.
-    public string OgPath(string date, long id, string key) => Path.Combine(ThumbDirectory, date, $"{id}-og-{key}.jpg");
+    public string OgPath(Lang lang, string date, long id, string key) => Path.Combine(ThumbDirectory, date, OgFilePrefix(lang, id) + key + ".jpg");
+    public static string OgFilePrefix(Lang lang, long id) => lang.IsDefault ? $"{id}-og-" : $"{id}-og-{lang.Code}-";
 
     public static PaperOptions Resolve(string? configured)
     {
         if (!string.IsNullOrWhiteSpace(configured))
             return new PaperOptions(Path.GetFullPath(configured));
+        return new PaperOptions(Path.Combine(RepositoryRoot() ?? Directory.GetCurrentDirectory(), "data"));
+    }
 
+    public static string? RepositoryRoot()
+    {
         foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
         {
             for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
             {
                 if (File.Exists(Path.Combine(dir.FullName, "src", "HnPaper.Web", "HnPaper.Web.csproj")))
-                    return new PaperOptions(Path.Combine(dir.FullName, "data"));
+                    return dir.FullName;
             }
         }
-        return new PaperOptions(Path.Combine(Directory.GetCurrentDirectory(), "data"));
+        return null;
     }
 }
 

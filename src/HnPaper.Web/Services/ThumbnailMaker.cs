@@ -5,19 +5,18 @@ namespace HnPaper.Web.Services;
 
 /// <summary>
 /// 원문 사이트의 og 이미지를 내려받아 WebP로 압축해 data/img/{date}/에 두 파일로 저장한다.
-/// 원본 크기 그대로인 것은 1면 톱·기사 페이지에, 800px로 줄인 것은 1면 썸네일에 쓴다.
 /// 사이트는 이 파일이 있으면 원문 서버 대신 직접 제공한다(용량·대기 시간이 준다).
 /// 압축하지 못한 이미지(SVG, AVIF 등 디코딩할 수 없는 형식, WebP 한계 16383px을 넘는 이미지)는 건너뛰고, 사이트는 원본 주소를 그대로 쓴다.
 /// </summary>
 public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
 {
-    /// <summary>1면 썸네일의 폭. 300px 칸을 레티나 화면에서도 선명하게 채운다.</summary>
     public const int SmallWidth = 800;
     /// <summary>파일 이름에 붙는 형식 버전. 크기·품질 규칙을 바꾸면 올려서 브라우저·CDN에 캐시된 옛 이미지를 피한다.</summary>
-    public const string Version = "v4";
+    public const string Version = "v6";
     // 사진은 84로 충분하지만, 글자·선이 많은 PNG·GIF(슬라이드, 로고, 화면 캡처)는 압축 티가 잘 나서 92로 둔다.
     private const int PhotoQuality = 84;
     private const int GraphicQuality = 92;
+    private const int SmallQualityDrop = 10;
     private const int MaxDownloadBytes = 20 * 1024 * 1024;
     private const int MaxWebpSide = 16383;
     private const double TransparentShare = 0.01;
@@ -41,10 +40,13 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
 
     private async Task<bool> MakeAsync(string date, RawStory story, CancellationToken ct)
     {
-        var bytes = await DownloadAsync(story.Image!, ct) ?? ReadOlderVersion(date, story.Id);
-        if (bytes is null)
-            return false;
+        if (await DownloadAsync(story.Image!, ct) is { } downloaded && Make(date, story.Id, downloaded))
+            return true;
+        return ReadOlderVersion(date, story.Id) is { } older && Make(date, story.Id, older);
+    }
 
+    private bool Make(string date, long id, byte[] bytes)
+    {
         try
         {
             using var data = SKData.CreateCopy(bytes);
@@ -72,21 +74,19 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
             var full = baked is null && codec.EncodedFormat == SKEncodedImageFormat.Webp && encoded.Size >= bytes.Length
                 ? bytes
                 : encoded.ToArray();
-            // 원본이 썸네일 칸보다 작으면 썸네일도 원본 크기 파일과 같다.
-            var small = Shrink(original, SmallWidth, quality) ?? full;
+            var small = Shrink(original, SmallWidth, quality - SmallQualityDrop) ?? full;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(options.ThumbPath(date, story.Id))!);
-            Write(options.ThumbPath(date, story.Id), full);
-            Write(options.ThumbPath(date, story.Id, SmallWidth), small);
+            Directory.CreateDirectory(Path.GetDirectoryName(options.ThumbPath(date, id))!);
+            Write(options.ThumbPath(date, id), full);
+            Write(options.ThumbPath(date, id, SmallWidth), small);
             return true;
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception)
         {
             return false;
         }
     }
 
-    /// <summary>저장해 둔 파일의 실제 크기(파일 머리만 읽는다). 썸네일은 원본보다 키우지 않으므로 이름의 폭(800)보다 작을 수 있다. 읽지 못하면 null.</summary>
     public static (int Width, int Height)? ReadSize(string path)
     {
         try
@@ -106,18 +106,22 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
         return shorter < 200 || (longer <= 512 && longer * 10 <= shorter * 11);
     }
 
-    /// <summary>boxWidth×(16:9) 칸을 덮는 크기로 줄여 WebP로 압축한다. 원본이 그보다 작아 줄일 필요가 없거나 압축하지 못하면 null.</summary>
     private static byte[]? Shrink(SKBitmap original, int boxWidth, int quality)
     {
-        // 폭만 맞추면 가로로 긴 이미지(배너 등)를 16:9 칸에 꽉 채울 때 높이가 모자라 늘어나 흐려진다.
-        var boxHeight = boxWidth * 9 / 16;
-        var scale = Math.Max(boxWidth / (double)original.Width, boxHeight / (double)original.Height);
-        if (scale >= 1.0)
+        var (cropWidth, cropHeight) = original.Width * 9 > original.Height * 16
+            ? (Math.Max(1, (int)Math.Round(original.Height * 16 / 9.0)), original.Height)
+            : (original.Width, Math.Max(1, (int)Math.Round(original.Width * 9 / 16.0)));
+        var width = Math.Min(boxWidth, cropWidth);
+        var height = Math.Max(1, (int)Math.Round(cropHeight * width / (double)cropWidth));
+        if (width == original.Width && height == original.Height)
             return null;
 
-        var width = Math.Max(1, (int)Math.Round(original.Width * scale));
-        var height = Math.Max(1, (int)Math.Round(original.Height * scale));
-        using var resized = original.Resize(new SKImageInfo(width, height), new SKSamplingOptions(SKCubicResampler.CatmullRom));
+        using var crop = new SKBitmap();
+        if (!original.ExtractSubset(crop, SKRectI.Create((original.Width - cropWidth) / 2, (original.Height - cropHeight) / 2, cropWidth, cropHeight)))
+            return null;
+        using var resized = crop.Resize(new SKImageInfo(width, height), new SKSamplingOptions(SKCubicResampler.CatmullRom));
+        if (resized is null)
+            return null;
         using var image = SKImage.FromBitmap(resized);
         using var data = image.Encode(SKEncodedImageFormat.Webp, quality);
         return data?.ToArray();

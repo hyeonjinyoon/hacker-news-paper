@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace HnPaper.Web.Pages;
 
-/// <summary>기사를 누르면 원문으로 가기 전에 보이는 중간 페이지: 한국어 요약(또는 HN 본문 번역)과 번역 댓글.</summary>
 public sealed class StoryModel(EditionStore store) : PageModel
 {
     public EditionView Edition { get; private set; } = default!;
@@ -13,10 +12,11 @@ public sealed class StoryModel(EditionStore store) : PageModel
     public ItemView Item { get; private set; } = default!;
     public StoryView? Prev { get; private set; }
     public StoryView? Next { get; private set; }
+    public IReadOnlyList<Lang> Alternates { get; private set; } = [];
 
     public IActionResult OnGet(string date, long id)
     {
-        var edition = store.Load(date);
+        var edition = store.Load(HttpContext.Language(), date);
         if (edition is null)
             return NotFound();
 
@@ -37,6 +37,7 @@ public sealed class StoryModel(EditionStore store) : PageModel
         Prev = index > 0 ? edition.All[index - 1] : null;
         Next = index + 1 < edition.All.Count ? edition.All[index + 1] : null;
         Item = store.LoadItem(edition, Story);
+        Alternates = Lang.All.Where(other => other.IsDefault || store.IsTranslated(other, date)).ToList();
         return Page();
     }
 }

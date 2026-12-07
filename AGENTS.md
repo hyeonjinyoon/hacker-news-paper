@@ -1,8 +1,13 @@
 ## Git
 
-- 커밋은 브랜치를 따로 만들지 않고 `main`에 바로 한다.
+- Commit straight to `main`. Don't create a separate branch.
 
-## 주석
+## Live site
 
-- 주석에는 코드를 읽어서는 알 수 없는 것만 쓴다: 그렇게 한 이유, 측정값과 시험 결과, 다른 파일이나 외부 도구와 맞춰야 하는 점, 빠지기 쉬운 함정.
-- 코드가 하는 일을 다시 설명하는 주석, 이름만 봐도 알 수 있는 문서 주석(`<summary>`, `<param>`)은 쓰지 않는다.
+- Ask the user before applying anything to the live site: restarting the process on port 5080 or republishing it. A restart runs `scripts/run-site.sh`, which publishes the whole working tree, uncommitted changes included.
+- To check a change, run the site on another port (for example 5090) instead.
+
+## Comments
+
+- A comment says only what can't be learned from reading the code: why it is done that way, measurements and test results, what has to stay in sync with another file or an external tool, and traps that are easy to fall into.
+- Don't write comments that repeat what the code does, or doc comments that the name alone already explains (`<summary>`, `<param>`).

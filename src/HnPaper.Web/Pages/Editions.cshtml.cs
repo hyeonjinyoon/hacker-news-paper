@@ -8,6 +8,12 @@ public sealed class EditionsModel(EditionStore store) : PageModel
 {
     public IReadOnlyList<(EditionInfo Info, string? Headline)> Items { get; private set; } = [];
 
-    public void OnGet() =>
-        Items = store.List().Select(e => (e, store.Load(e.Date)?.Hero?.Title)).ToList();
+    public IReadOnlyList<Lang> Alternates { get; private set; } = [];
+
+    public void OnGet()
+    {
+        var lang = HttpContext.Language();
+        Items = store.List(lang).Select(e => (e, store.Load(lang, e.Date)?.Hero?.Title)).ToList();
+        Alternates = Lang.All.Where(store.HasTranslations).ToList();
+    }
 }

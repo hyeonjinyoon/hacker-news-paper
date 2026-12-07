@@ -28,7 +28,7 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
     // 원문에 og 이미지가 없을 때 HN 본문 글에서 찾아볼 링크 수
     private const int MaxTextLinks = 3;
     // 같은 댓글에 달린 답글은 앞에서부터 이만큼만 담는다. 최상위 댓글은 전체 개수 제한만 받는다.
-    private const int MaxReplies = 3;
+    private const int MaxReplies = 2;
     // 화면에 싣는 댓글은 깊이 우선이라 맨 위 댓글 한두 개와 그 답글로 다 찬다(2026-12-02~04호의 댓글 100개 넘는 기사 65편에서
     // 30개 안에 든 최상위 댓글은 평균 2.6개). "HN 반응" 요약이 댓글란 전체를 보도록 나머지 최상위 댓글을 이만큼 따로 담는다.
     private const int MaxOtherThreads = 20;

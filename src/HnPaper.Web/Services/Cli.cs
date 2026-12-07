@@ -2,23 +2,13 @@ using HnPaper.Web.Models;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>
-/// hn-paper-update 스킬이 부르는 명령.
-///   collect [--comments N] [--out path]   이틀 전(UTC) HN 과거 1면 상위 30개와 기사별 댓글 수집
-///   collect-items yyyy-MM-dd [--comments N]  이미 수집한 호의 기사별 댓글만 다시 수집
-///   collect-thumbs yyyy-MM-dd               이미 수집한 호의 대표 이미지만 WebP로 압축해 저장
-///   collect-fill yyyy-MM-dd [--comments N]   이미 수집한 호에서 싣지 않는 글과 중복 글을 빼고, 모자란 자리를 그 호의 HN 과거 1면 글로 채움
-///   recollect yyyy-MM-dd [--dry-run] [--comments N]
-///                                         이미 수집한 호의 HN 과거 1면을 지금 다시 읽어 상위 30개와 순위를 바꿈(--dry-run은 바뀔 것만 출력)
-///   reuse yyyy-MM-dd                        이미 번역한 기사의 제목·본문과 지금 수집본에 있는 댓글의 번역을 이 호로 가져옴
-///   merge-comments yyyy-MM-dd id            새로 번역한 댓글({id}.comments.new.json)을 댓글 번역본에 합침
-///   validate [yyyy-MM-dd] [id ...] [--part body|comments]
-///                                         번역본 검사. id를 주면 그 기사의 중간 페이지만, --part를 주면 본문이나 댓글만 검사
-/// </summary>
 public static class Cli
 {
     private const int StoryCount = 30;
     private const int DefaultComments = 30;
+    // hn-paper-article.md가 "30,000자에서 잘림"과 함께 이 숫자를 적어 두었다. 바꾸면 그쪽도 고친다.
+    private const int PageTextLimit = 30_000;
+    private const int BrowserSlots = 6;
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -32,6 +22,7 @@ public static class Cli
             "recollect" => await RecollectAsync(options, args),
             "reuse" => Reuse(options, args),
             "merge-comments" => MergeComments(options, args),
+            "read-page" => await ReadPageAsync(args),
             _ => Validate(options, args),
         };
     }
@@ -182,9 +173,11 @@ public static class Cli
             Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: reuse 2026-10-04");
             return 2;
         }
+        if (LangOption(args) is not { } lang)
+            return 2;
 
-        var result = TranslationReuse.Apply(options, date);
-        Console.WriteLine($"번역 재사용: {date}");
+        var result = TranslationReuse.Apply(options, lang, date);
+        Console.WriteLine($"번역 재사용: {date} ({lang.KoreanName})");
         Console.WriteLine($"제목: 이 호 {result.Titles.Kept}개, 지난 호에서 가져옴 {result.Titles.Carried}개, 새로 번역 {result.Titles.Missing}개");
         Console.WriteLine($"본문: 이 호 {result.Bodies.Kept}개, 지난 호에서 가져옴 {result.Bodies.Carried}개, 새로 작성 {result.Bodies.Missing}개");
         Console.WriteLine($"댓글: 이 호 {result.Comments.Kept}개, 지난 호에서 가져옴 {result.Comments.Carried}개, 새로 번역 {result.Comments.Missing}개");
@@ -199,18 +192,20 @@ public static class Cli
 
     private static int MergeComments(PaperOptions options, string[] args)
     {
+        if (LangOption(args) is not { } lang)
+            return 2;
         var date = args.Length > 1 ? args[1] : null;
         long id = 0;
         if (date is null || !Kst.DatePattern.IsMatch(date) || args.Length < 3 || !long.TryParse(args[2], out id)
-            || !File.Exists(options.RawItemPath(date, id)) || !File.Exists(options.KoNewCommentsPath(date, id)))
+            || !File.Exists(options.RawItemPath(date, id)) || !File.Exists(options.NewCommentsPath(lang, date, id)))
         {
-            Console.Error.WriteLine("날짜와 기사 id를 주고, 새로 번역한 댓글을 data/ko/{날짜}/{id}.comments.new.json에 먼저 쓰세요. 예: merge-comments 2026-10-04 49949235");
+            Console.Error.WriteLine($"날짜와 기사 id를 주고, 새로 번역한 댓글을 data/{lang.Code}/{{날짜}}/{{id}}.comments.new.json에 먼저 쓰세요. 예: merge-comments 2026-10-04 49949235{(lang.IsDefault ? "" : $" --lang {lang.Code}")}");
             return 2;
         }
 
         try
         {
-            var counts = TranslationReuse.MergeComments(options, date, id);
+            var counts = TranslationReuse.MergeComments(options, lang, date, id);
             Console.WriteLine($"댓글 병합: {id} · 새 번역 {counts.Carried}개 + 기존 {counts.Kept}개, 빠진 댓글 {counts.Missing}개");
             return counts.Missing == 0 ? 0 : 1;
         }
@@ -223,7 +218,9 @@ public static class Cli
 
     private static int Validate(PaperOptions options, string[] args)
     {
-        var date = args.Length > 1 ? args[1] : LatestRawDate(options);
+        if (LangOption(args) is not { } lang)
+            return 2;
+        var date = args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : LatestRawDate(options);
         if (date is null || !Kst.DatePattern.IsMatch(date))
         {
             Console.Error.WriteLine("검사할 날짜를 찾지 못했습니다. 예: validate 2026-10-04");
@@ -238,24 +235,24 @@ public static class Cli
         }
 
         var rawPath = options.RawPath(date);
-        var koPath = options.KoPath(date);
+        var titlesPath = options.TitlesPath(lang, date);
         if (!File.Exists(rawPath))
         {
             Console.Error.WriteLine($"수집본이 없습니다: {rawPath}");
             return 2;
         }
-        if (!File.Exists(koPath))
+        if (!File.Exists(titlesPath))
         {
-            Console.Error.WriteLine($"번역본이 없습니다: {koPath}");
+            Console.Error.WriteLine($"번역본이 없습니다: {titlesPath}");
             return 1;
         }
 
         RawEdition raw;
-        KoEdition ko;
+        TranslatedEdition titles;
         try
         {
             raw = PaperJson.Read<RawEdition>(rawPath)!;
-            ko = PaperJson.Read<KoEdition>(koPath)!;
+            titles = PaperJson.Read<TranslatedEdition>(titlesPath)!;
         }
         catch (System.Text.Json.JsonException e)
         {
@@ -264,20 +261,20 @@ public static class Cli
         }
 
         // 서브에이전트가 자기 몫(--part)만 검사할 때는 1면 번역본 검사를 건너뛴다.
-        var (errors, warnings) = part is null ? EditionValidator.Validate(raw, ko) : ([], []);
+        var (errors, warnings) = part is null ? EditionValidator.Validate(lang, raw, titles) : ([], []);
 
         var items = raw.Stories.Where(s => !s.Excluded && (onlyIds.Count == 0 || onlyIds.Contains(s.Id))).ToList();
         foreach (var story in items)
         {
             var rawItemPath = options.RawItemPath(date, story.Id);
-            var koItemPath = options.KoItemPath(date, story.Id);
+            var bodyPath = options.BodyPath(lang, date, story.Id);
             try
             {
                 var rawItem = File.Exists(rawItemPath) ? PaperJson.Read<RawItem>(rawItemPath) : null;
-                var koItem = File.Exists(koItemPath) ? PaperJson.Read<KoItem>(koItemPath) : null;
-                var commentsPath = options.KoCommentsPath(date, story.Id);
-                var koComments = File.Exists(commentsPath) ? PaperJson.Read<KoComments>(commentsPath) : null;
-                EditionValidator.ValidateItem(story, rawItem, koItem, koComments, errors, warnings, part);
+                var body = File.Exists(bodyPath) ? PaperJson.Read<TranslatedItem>(bodyPath) : null;
+                var commentsPath = options.CommentsPath(lang, date, story.Id);
+                var comments = File.Exists(commentsPath) ? PaperJson.Read<TranslatedComments>(commentsPath) : null;
+                EditionValidator.ValidateItem(lang, story, rawItem, body, comments, errors, warnings, part);
             }
             catch (System.Text.Json.JsonException e)
             {
@@ -290,13 +287,88 @@ public static class Cli
         foreach (var error in errors)
             Console.WriteLine($"오류: {error}");
         Console.WriteLine(errors.Count == 0
-            ? $"검사 통과: {date} · 기사 {ko.Stories?.Count ?? 0}개, 중간 페이지 {items.Count}개, 경고 {warnings.Count}개"
-            : $"검사 실패: 오류 {errors.Count}개, 경고 {warnings.Count}개");
+            ? $"검사 통과: {date} ({lang.KoreanName}) · 기사 {titles.Stories?.Count ?? 0}개, 중간 페이지 {items.Count}개, 경고 {warnings.Count}개"
+            : $"검사 실패: {date} ({lang.KoreanName}) · 오류 {errors.Count}개, 경고 {warnings.Count}개");
         return errors.Count == 0 ? 0 : 1;
+    }
+
+    private static async Task<int> ReadPageAsync(string[] args)
+    {
+        var url = args.Length > 1 && Uri.TryCreate(args[1], UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? u : null;
+        var outPath = Option(args, "--out");
+        if (url is null || outPath is null)
+        {
+            Console.Error.WriteLine("http(s) 주소와 글을 저장할 파일을 주세요. 예: read-page https://example.com/post --out .build/read-page/49949235.txt");
+            return 2;
+        }
+
+        await using var slot = await TakeBrowserSlotAsync(TimeSpan.FromMinutes(10));
+        if (slot is null)
+        {
+            Console.Error.WriteLine($"브라우저로 열지 못함: {url} (다른 호출이 브라우저 {BrowserSlots}개를 10분 넘게 쓰고 있습니다)");
+            return 1;
+        }
+        await using var browser = new BrowserFetcher();
+        var clicks = args.Select((a, i) => a == "--click" && i + 1 < args.Length ? args[i + 1] : null).OfType<string>().ToList();
+        if (await browser.ReadTextAsync(url, clicks, PageTextLimit, CancellationToken.None) is not { } page)
+            return 1;
+
+        // dotnet run은 프로젝트 폴더(src/HnPaper.Web)에서 실행되므로, 에이전트가 저장소 루트 기준으로 준 상대 경로를 루트에서 푼다.
+        outPath = Path.GetFullPath(outPath, PaperOptions.RepositoryRoot() ?? Directory.GetCurrentDirectory());
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+        File.WriteAllText(outPath, page.Text);
+        Console.WriteLine($"주소: {page.Url}{(page.Status is { } status ? $" (HTTP {status})" : "")}");
+        Console.WriteLine($"제목: {page.Title}");
+        Console.WriteLine($"본문: {page.Text.Length:N0}자{(page.Truncated ? $" ({PageTextLimit:N0}자에서 잘림)" : "")} → {outPath}");
+        if (page.Clicked < clicks.Count)
+            Console.WriteLine($"경고: {page.Clicked + 1}번째 --click '{clicks[page.Clicked]}'을(를) 누르지 못해 그 앞 화면을 저장했습니다.");
+        if (page.Controls.Count > 0)
+        {
+            Console.WriteLine("누를 수 있는 것:");
+            foreach (var control in page.Controls)
+                Console.WriteLine($"- {control}");
+        }
+        return 0;
+    }
+
+    private static async Task<FileStream?> TakeBrowserSlotAsync(TimeSpan timeout)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "hn-paper-read-page");
+        Directory.CreateDirectory(dir);
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            for (var i = 0; i < BrowserSlots; i++)
+            {
+                try
+                {
+                    // FileShare.None은 유닉스에서 flock(LOCK_EX)이 되어 다른 프로세스와도 배타적이다.
+                    return new FileStream(Path.Combine(dir, $"slot-{i}.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException)
+                {
+                }
+            }
+            await Task.Delay(500);
+        }
+        return null;
     }
 
     private static int CommentLimit(string[] args) =>
         Option(args, "--comments") is { } value && int.TryParse(value, out var n) && n >= 0 ? n : DefaultComments;
+
+    private static Lang? LangOption(string[] args)
+    {
+        if (Option(args, "--lang") is not { } code)
+            return args.Contains("--lang") ? Unknown("") : Lang.Ko;
+        return Lang.Find(code) ?? Unknown(code);
+
+        static Lang? Unknown(string code)
+        {
+            Console.Error.WriteLine($"--lang은 {string.Join(", ", Lang.All.Select(l => l.Code))} 가운데 하나여야 합니다: {code}");
+            return null;
+        }
+    }
 
     private static string? Option(string[] args, string name)
     {

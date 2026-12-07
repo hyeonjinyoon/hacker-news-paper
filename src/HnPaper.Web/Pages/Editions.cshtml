@@ -1,25 +1,28 @@
 @page "/editions"
 @model EditionsModel
 @{
-    ViewData["Title"] = "지난 호 · Hacker Newspaper";
-    ViewData["NavBase"] = "/";
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Title"] = $"{t.PastEditions} · Hacker Newspaper";
+    ViewData["NavBase"] = lang.Path("/");
     ViewData["Canonical"] = "/editions";
+    ViewData["Alternates"] = Model.Alternates;
 }
 <main class="band archive">
-  <div class="sec-head"><h2>지난 호</h2><span class="meta">@(Model.Items.Count)개 호</span></div>
+  <div class="sec-head"><h2>@t.PastEditions</h2><span class="meta">@string.Format(t.EditionCount, Model.Items.Count)</span></div>
   @if (Model.Items.Count == 0)
   {
-    <p class="meta">아직 발행된 호가 없습니다.</p>
+    <p class="meta">@t.NoEditions</p>
   }
   <ol>
     @foreach (var (info, headline) in Model.Items)
     {
       <li class="linkbox">
-        <a class="date" href="/@info.Date">@info.Date</a>
+        <a class="date" href="@lang.Path("/" + info.Date)">@info.Date</a>
         <span class="headline">@(headline ?? "—")</span>
         @if (!info.Translated)
         {
-          <span class="badge">번역 전</span>
+          <span class="badge">@t.NotTranslatedBadge</span>
         }
       </li>
     }

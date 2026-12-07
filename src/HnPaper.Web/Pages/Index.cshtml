@@ -3,19 +3,25 @@
 @inject HnPaper.Web.Services.GradientLibrary Gradients
 @{
     var e = Model.Edition;
-    // 1면에서 가장 큰 그림(LCP)은 톱 기사 칸의 그라데이션 배경이다. 인라인 style이라 미리 알려 주지 않으면 늦게 받는다.
-    ViewData["Preload"] = e?.Hero is { } heroStory ? Gradients.UrlFor(heroStory) : null;
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Preload"] = e?.Hero is { HasImage: false } heroStory ? Gradients.UrlFor(heroStory) : null;
     ViewData["Title"] = e is null ? "Hacker Newspaper" : $"Hacker Newspaper · {e.Date}";
     ViewData["DateLabel"] = e?.DateLabel;
-    ViewData["Canonical"] = Model.IsLatest ? "/" : $"/{e?.Date}";
+    ViewData["Canonical"] = Model.CanonicalPath;
+    ViewData["Alternates"] = Model.Alternates;
+    ViewData["Robots"] = !lang.IsDefault && e is { Translated: false } ? "noindex" : null;
 }
 @* 기사는 분류하지 않고 HN 순위대로 고정된 자리에 놓는다(EditionBuilder.Plan). *@
 
 @if (e is null)
 {
 <main class="empty">
-  <p>아직 발행된 호가 없습니다.</p>
+  <p>@t.NoEditions</p>
+  @if (lang.IsDefault)
+  {
   <p>저장소에서 Claude Code를 열고 <code>/hn-paper-update</code>를 실행하면 오늘자 호가 만들어집니다.</p>
+  }
 </main>
 }
 else
@@ -23,7 +29,7 @@ else
 <main>
 @if (!e.Translated)
 {
-  <p class="notice">이 호는 아직 번역 전입니다. 원문 제목으로 표시합니다.</p>
+  <p class="notice">@t.EditionNotTranslated</p>
 }
 
 @* 1위 톱 · 2–3위 보조 · 4–5위 오른쪽 사진 *@
@@ -87,7 +93,7 @@ else
     @if (e.Photo is { } photo)
     {
     <article class="linkbox">
-      <partial name="_Thumb" model="photo" />
+      <partial name="_Thumb" model="photo" view-data='new ViewDataDictionary(ViewData) { ["FullOnPhone"] = true }' />
       <partial name="_Story" model="photo" />
       @if (photo.Summary is not null)
       {
@@ -156,21 +162,21 @@ else
   </div>
   <aside class="aside">
     <div class="box" id="popular">
-      <div class="sec-head"><h2>많이 본 뉴스</h2></div>
+      <div class="sec-head"><h2>@t.Popular</h2></div>
       <ol class="ranking">
         @* 1면에서는 왼쪽 기사 칸과 높이를 맞추려고 상위 5개만 보인다. 기사 페이지 오른쪽 칸은 10개. *@
         @foreach (var (s, i) in e.ByPoints.Take(5).Select((s, i) => (s, i + 1)))
         {
-          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">▲ @s.Raw.Points · 댓글 @s.Raw.Comments</p></div></li>
+          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">▲ @s.Raw.Points · @string.Format(t.Comments, s.Raw.Comments)</p></div></li>
         }
       </ol>
     </div>
     <div class="box" id="comments">
-      <div class="sec-head"><h2>댓글 많은 뉴스</h2></div>
+      <div class="sec-head"><h2>@t.MostCommented</h2></div>
       <ol class="ranking">
         @foreach (var (s, i) in e.ByComments.Select((s, i) => (s, i + 1)))
         {
-          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">댓글 @s.Raw.Comments · ▲ @s.Raw.Points</p></div></li>
+          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">@string.Format(t.Comments, s.Raw.Comments) · ▲ @s.Raw.Points</p></div></li>
         }
       </ol>
     </div>
@@ -180,7 +186,7 @@ else
 @if (e.More.Count > 0)
 {
 <section class="band">
-  <div class="sec-head"><h2>그 밖의 뉴스</h2></div>
+  <div class="sec-head"><h2>@t.OtherStories</h2></div>
   <ul class="textlist">
     @foreach (var s in e.More)
     {
@@ -191,7 +197,7 @@ else
 }
 
 <section class="band" id="rank">
-  <div class="sec-head"><h2><a href="#" title="맨 위로">Hacker News</a> 1면 전체 순위</h2></div>
+  <div class="sec-head"><h2><a href="#" title="@t.ToTop">Hacker News</a> @t.FrontPageRanking</h2></div>
   <ol class="fulllist">
     @foreach (var s in e.All)
     {
@@ -211,18 +217,41 @@ else
 </section>
 </main>
 
+@if (HttpContext.Request.Path == "/")
+{
+<script>
+(() => {
+  const shown = { date: '@e.Date', complete: @(e.IsComplete(DateTime.UtcNow) ? "true" : "false") };
+  let last = 0;
+  const check = async () => {
+    if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return;
+    last = Date.now();
+    try {
+      const res = await fetch('@lang.Path("/latest")', { cache: 'no-store' });
+      if (!res.ok) return;
+      const latest = await res.json();
+      if (latest.complete && (latest.date !== shown.date || !shown.complete)) location.reload();
+    } catch {}
+  };
+  setInterval(check, 5 * 60_000);
+  document.addEventListener('visibilitychange', check);
+  addEventListener('pageshow', e => { if (e.persisted) check(); });
+})();
+</script>
+}
+
 @section FooterNav {
-  <nav class="edition-nav" aria-label="호 이동">
+  <nav class="edition-nav" aria-label="@t.EditionNav">
     @if (Model.PrevDate is { } prev)
     {
-      <a href="/@prev">← @prev 호</a>
+      <a href="@lang.Path("/" + prev)">@string.Format(t.PrevEdition, prev)</a>
     }
-    <a href="/editions">지난 호 전체</a>
+    <a href="@lang.Path("/editions")">@t.AllEditions</a>
     @if (Model.NextDate is { } next)
     {
-      <a href="/@next">@next 호 →</a>
+      <a href="@lang.Path("/" + next)">@string.Format(t.NextEdition, next)</a>
     }
-    <a class="to-top" href="#">맨 위로 ↑</a>
+    <a class="to-top" href="#">@t.ToTop ↑</a>
   </nav>
 }
 }

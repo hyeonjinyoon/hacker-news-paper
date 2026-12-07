@@ -3,21 +3,19 @@ using HnPaper.Web.Models;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>스킬이 쓴 번역본(data/ko)이 수집본과 번역 규칙에 맞는지 검사한다.</summary>
 public static partial class EditionValidator
 {
-    private const int MaxBody = 3000;
-
     private static readonly string[] KeptPrefixes = ["Show HN:", "Ask HN:", "Tell HN:", "Launch HN:"];
 
-    public static (List<string> Errors, List<string> Warnings) Validate(RawEdition raw, KoEdition ko)
+    public static (List<string> Errors, List<string> Warnings) Validate(Lang lang, RawEdition raw, TranslatedEdition translated)
     {
+        var rules = LangRules.For(lang);
         var errors = new List<string>();
         var warnings = new List<string>();
-        var stories = ko.Stories ?? [];
+        var stories = translated.Stories ?? [];
 
-        if (ko.Date != raw.Date)
-            errors.Add($"date가 수집본({raw.Date})과 다릅니다: {ko.Date}");
+        if (translated.Date != raw.Date)
+            errors.Add($"date가 수집본({raw.Date})과 다릅니다: {translated.Date}");
 
         foreach (var dup in stories.GroupBy(s => s.Id).Where(g => g.Count() > 1))
             errors.Add($"id {dup.Key}가 {dup.Count()}번 나옵니다.");
@@ -49,79 +47,80 @@ public static partial class EditionValidator
             if (year.Success && !story.Title.Contains(year.Value, StringComparison.Ordinal))
                 errors.Add($"{label}: 원제의 연도 표기 {year.Value}를 그대로 두어야 합니다.");
 
-            // 제목 문체: 합니다체나 해요체로 쓰고(반말 금지) 마침표를 찍지 않는다. 끝의 (2016)·[영상]은 떼고 본다.
             var body = TrailingNote().Replace(story.Title, "").TrimEnd();
-            if (body.EndsWith('.'))
+            if (body.EndsWith('.') || body.EndsWith('。'))
                 warnings.Add($"{label}: 제목 끝에 마침표를 찍지 않습니다: {story.Title}");
-            else if (PlainEnding().IsMatch(body))
+            else if (lang.IsDefault && PlainEnding().IsMatch(body))
                 warnings.Add($"{label}: 문장형 제목은 반말로 쓰지 않습니다: {story.Title}");
+
+            if (rules.Foreign is { } foreign && foreign.IsMatch(story.Title) && !foreign.IsMatch(source.Title))
+                errors.Add($"{label}: 제목에 {lang.KoreanName}가 아닌 글자(한글·가나)가 있습니다: {story.Title}");
         }
 
         return (errors, warnings);
     }
 
-    /// <summary>
-    /// 중간 페이지 번역본을 검사한다. 본문(data/ko/{date}/{id}.json)은 외부 기사면 요약이어야 하므로 길이를 제한하고,
-    /// 댓글(data/ko/{date}/{id}.comments.json)은 수집한 댓글이 하나도 빠짐없이 번역돼 있어야 한다.
-    /// </summary>
     /// <param name="part">"body"나 "comments"면 그쪽만 검사한다. 본문·댓글을 따로 쓰는 서브에이전트가 자기 몫만 확인할 때 쓴다.</param>
-    public static void ValidateItem(RawStory story, RawItem? raw, KoItem? ko, KoComments? koComments,
+    public static void ValidateItem(Lang lang, RawStory story, RawItem? raw, TranslatedItem? body, TranslatedComments? comments,
         List<string> errors, List<string> warnings, string? part = null)
     {
         var label = $"{story.Rank}위(id {story.Id}) 중간 페이지";
         if (raw is null)
             warnings.Add($"{label}: 댓글 수집본이 없습니다(collect-items로 수집).");
         if (part is null or "body")
-            ValidateBody(label, story, raw, ko, errors, warnings);
+            ValidateBody(lang, label, story, raw, body, errors, warnings);
         if (part is null or "comments")
-            ValidateComments(label, story, raw, koComments, errors, warnings);
+            ValidateComments(lang, label, story, raw, comments, errors, warnings);
     }
 
-    private static void ValidateBody(string label, RawStory story, RawItem? raw, KoItem? ko, List<string> errors, List<string> warnings)
+    private static void ValidateBody(Lang lang, string label, RawStory story, RawItem? raw, TranslatedItem? item, List<string> errors, List<string> warnings)
     {
-        if (ko is null)
+        if (item is null)
         {
-            errors.Add($"{label}: 본문 번역본(data/ko/{{날짜}}/{story.Id}.json)이 없습니다.");
+            errors.Add($"{label}: 본문 번역본(data/{lang.Code}/{{날짜}}/{story.Id}.json)이 없습니다.");
             return;
         }
 
-        if (ko.Id != story.Id)
-            errors.Add($"{label}: id가 다릅니다: {ko.Id}");
-        if (string.IsNullOrWhiteSpace(ko.Body))
+        if (item.Id != story.Id)
+            errors.Add($"{label}: id가 다릅니다: {item.Id}");
+        if (string.IsNullOrWhiteSpace(item.Body))
         {
             errors.Add($"{label}: body가 비었습니다.");
         }
         else
         {
             // HN 본문 글은 전문 번역이라 원문 길이에 맞춰 늘려 준다.
-            var limit = Math.Max(MaxBody, (raw?.Text?.Length ?? 0) * 2);
-            if (ko.Body.Length > limit)
-                errors.Add($"{label}: body가 {ko.Body.Length}자입니다(최대 {limit}자). 외부 기사는 전문 번역이 아니라 요약을 씁니다.");
+            if (LangRules.For(lang).MaxBody is { } maxBody)
+            {
+                var limit = Math.Max(maxBody, (raw?.Text?.Length ?? 0) * 2);
+                if (item.Body.Length > limit)
+                    errors.Add($"{label}: body가 {item.Body.Length}자입니다(최대 {limit}자). 외부 기사는 전문 번역이 아니라 요약을 씁니다.");
+            }
 
-            // 틀(한 줄 요약·소제목·글머리표·HN 반응)과 합니다체
-            SummaryLint.Check(label, story, raw, ko.Body, errors, warnings);
+            SummaryLint.Check(lang, label, story, raw, item.Body, errors, warnings);
         }
     }
 
-    private static void ValidateComments(string label, RawStory story, RawItem? raw, KoComments? ko, List<string> errors, List<string> warnings)
+    private static void ValidateComments(Lang lang, string label, RawStory story, RawItem? raw, TranslatedComments? file, List<string> errors, List<string> warnings)
     {
         if (raw is null)
             return;
+        var script = LangRules.For(lang).Script;
         var expected = raw.Comments.Where(c => !c.Deleted).Select(c => c.Id).ToHashSet();
-        if (ko is null)
+        if (file is null)
         {
             if (expected.Count > 0)
-                errors.Add($"{label}: 댓글 번역본(data/ko/{{날짜}}/{story.Id}.comments.json)이 없습니다.");
+                errors.Add($"{label}: 댓글 번역본(data/{lang.Code}/{{날짜}}/{story.Id}.comments.json)이 없습니다.");
             return;
         }
-        if (ko.Id != story.Id)
-            errors.Add($"{label}: 댓글 번역본 id가 다릅니다: {ko.Id}");
+        if (file.Id != story.Id)
+            errors.Add($"{label}: 댓글 번역본 id가 다릅니다: {file.Id}");
 
         var sources = raw.Comments.Where(c => !c.Deleted).ToDictionary(c => c.Id, c => c.Text ?? "");
         var translated = new HashSet<long>();
         var english = new List<long>();
         var paragraphs = new List<string>();
-        foreach (var comment in ko.Comments ?? [])
+        foreach (var comment in file.Comments ?? [])
         {
             if (!expected.Contains(comment.Id))
                 errors.Add($"{label}: 수집본에 없는 댓글 id입니다: {comment.Id}");
@@ -131,10 +130,10 @@ public static partial class EditionValidator
                 errors.Add($"{label}: 댓글 {comment.Id} 번역이 비었습니다.");
             else
             {
-                if (HasEnglishParagraph(comment.Text))
+                if (HasEnglishParagraph(comment.Text, script))
                     english.Add(comment.Id);
                 if (sources.TryGetValue(comment.Id, out var source)
-                    && Paragraphs(source).Count is var want && TranslatedParagraphCount(comment.Text) is var got && want != got)
+                    && Paragraphs(source).Count is var want && TranslatedParagraphCount(comment.Text, script) is var got && want != got)
                     paragraphs.Add($"{comment.Id} {want}→{got}");
             }
         }
@@ -148,18 +147,17 @@ public static partial class EditionValidator
     }
 
     /// <summary>
-    /// 한글 없이 영문자가 20자 이상인 문단이 있으면 번역하지 않은 글이 남은 것으로 본다. URL과 인라인 코드는 빼고 센다.
     /// 영어 표현 자체를 다루는 인용은 원문을 남겨도 되므로, 같은 문단이나 바로 다음 문단에 괄호로 번역을 붙였으면 통과한다.
     /// </summary>
-    private static bool HasEnglishParagraph(string text)
+    private static bool HasEnglishParagraph(string text, Regex script)
     {
         var paragraphs = Paragraphs(text);
         for (var i = 0; i < paragraphs.Count; i++)
         {
             var plain = QuoteNoise().Replace(paragraphs[i], "");
-            if (Hangul().IsMatch(plain) || LatinLetter().Count(plain) < 20)
+            if (script.IsMatch(plain) || LatinLetter().Count(plain) < 20)
                 continue;
-            if (i + 1 < paragraphs.Count && IsParenthesizedTranslation(paragraphs[i], paragraphs[i + 1]))
+            if (i + 1 < paragraphs.Count && IsParenthesizedTranslation(paragraphs[i], paragraphs[i + 1], script))
                 continue;
             return true;
         }
@@ -167,19 +165,18 @@ public static partial class EditionValidator
     }
 
     // 번역의 문단 수. 영어 원문을 남기고 바로 다음 문단에 붙인 괄호 번역은 원문 문단에 딸린 것으로 보고 세지 않는다.
-    private static int TranslatedParagraphCount(string text)
+    private static int TranslatedParagraphCount(string text, Regex script)
     {
         var paragraphs = Paragraphs(text);
-        return paragraphs.Where((p, i) => i == 0 || !IsParenthesizedTranslation(paragraphs[i - 1], p)).Count();
+        return paragraphs.Where((p, i) => i == 0 || !IsParenthesizedTranslation(paragraphs[i - 1], p, script)).Count();
     }
 
-    // 앞 문단이 영어 원문(URL·인라인 코드를 빼고 한글 없이 영문자 20자 이상)이고 이 문단이 괄호로 시작하는 한국어면 그 원문의 번역이다.
     // URL만 있는 문단 뒤의 괄호 문단은 원문에도 따로 있는 문단이므로 번역으로 보지 않는다.
-    private static bool IsParenthesizedTranslation(string previous, string paragraph)
+    private static bool IsParenthesizedTranslation(string previous, string paragraph, Regex script)
     {
         var plain = QuoteNoise().Replace(previous, "");
-        return paragraph.StartsWith('(') && Hangul().IsMatch(paragraph)
-            && !Hangul().IsMatch(plain) && LatinLetter().Count(plain) >= 20;
+        return (paragraph.StartsWith('(') || paragraph.StartsWith('（')) && script.IsMatch(paragraph)
+            && !script.IsMatch(plain) && LatinLetter().Count(plain) >= 20;
     }
 
     // 빈 줄로 나눈 문단. 줄 앞의 인용 표시(>)는 떼고, 코드 블록은 뺀다.
@@ -215,9 +212,6 @@ public static partial class EditionValidator
     // 줄 앞의 인용 표시(> 여러 겹 포함)
     [GeneratedRegex(@"^\s*(?:>\s?)+")]
     private static partial Regex QuoteMarks();
-
-    [GeneratedRegex(@"[가-힣]")]
-    private static partial Regex Hangul();
 
     [GeneratedRegex(@"[A-Za-z]")]
     private static partial Regex LatinLetter();
