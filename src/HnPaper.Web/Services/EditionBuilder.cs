@@ -1,12 +1,10 @@
+using System.Globalization;
 using HnPaper.Web.Models;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>수집본과 번역본을 합치고 지면에 배치한다.</summary>
 public static class EditionBuilder
 {
-    /// <param name="bodies">기사별 본문 번역본(마크다운). 1면 요약과 리드는 이 본문의 첫 문단들을 쓴다.</param>
-    /// <param name="icons">대표 이미지가 로고·아이콘으로 보이는 기사 id(ThumbnailMaker.LooksLikeIcon). 원문 주소도 쓰지 않고 대표 이미지가 없는 기사로 다룬다.</param>
     public static EditionView Build(Lang lang, RawEdition raw, TranslatedEdition? translated, IReadOnlyDictionary<long, string>? bodies = null,
         IReadOnlySet<long>? compressed = null, IReadOnlySet<long>? icons = null)
     {
@@ -36,7 +34,6 @@ public static class EditionBuilder
                     Title = Nonblank(k?.Title) ?? r.Title,
                     Intro = intro,
                     Body = body,
-                    // 본문 요약의 첫 문단 → 예전 호의 1면 요약 → (번역 전 호면) 원문 설명
                     Summary = intro.FirstOrDefault() ?? Nonblank(k?.Summary) ?? (translated is null ? Nonblank(r.Description) : null),
                 };
             })
@@ -53,7 +50,6 @@ public static class EditionBuilder
         };
         Plan(view);
 
-        // 1면 리드: 톱기사 본문 요약의 첫 문단들 → 예전 호의 리드 → 요약 한 줄
         var lead = translated?.Lead?.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         view.Lead = view.Hero?.Intro is { Count: > 0 } intro ? intro
             : lead is { Count: > 0 } ? lead
@@ -62,11 +58,6 @@ public static class EditionBuilder
         return view;
     }
 
-    /// <summary>
-    /// 기사를 분류하지 않고 HN 순위대로 고정된 자리에 차례로 채운다.
-    /// 1 톱 · 2–3 보조 · 4–5 오른쪽 사진 · 6 둘째 띠 사진 · 7–12 헤드라인 · 13–18 오른쪽 목록 ·
-    /// 19–22 사진 칸 · 23–26 글 목록 · 27–30 사진 칸 · 31~ 그 밖의 뉴스
-    /// </summary>
     private static void Plan(EditionView view)
     {
         var queue = new Queue<StoryView>(view.All);
@@ -91,7 +82,6 @@ public static class EditionBuilder
         view.More.AddRange(queue);
     }
 
-    /// <summary>댓글 수집본과 본문·댓글 번역본을 합친다. 번역이 없으면 원문 댓글과 원문 소개를 보여 준다.</summary>
     public static ItemView BuildItem(StoryView story, RawItem? raw, TranslatedItem? body, TranslatedComments? translatedComments)
     {
         var translations = new Dictionary<long, string>();
@@ -143,6 +133,20 @@ public static class EditionBuilder
         if (span.TotalDays < 1)
             return string.Format(lang.Text.HoursAgo, (int)span.TotalHours);
         return string.Format(lang.Text.DaysAgo, (int)span.TotalDays);
+    }
+
+    private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+
+    internal static string ExactTime(Lang lang, long unixTime)
+    {
+        var utc = DateTimeOffset.FromUnixTimeSeconds(unixTime);
+        var pacific = TimeZoneInfo.ConvertTime(utc, Pacific);
+        string Line(DateTimeOffset at, string zone) =>
+            $"{zone}  {at.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} ({at.ToString("ddd", lang.Culture)}) {at.ToString("HH:mm:ss", CultureInfo.InvariantCulture)}";
+        return string.Join('\n',
+            Line(TimeZoneInfo.ConvertTime(utc, lang.Zone), lang.ZoneName),
+            Line(pacific, Pacific.IsDaylightSavingTime(pacific) ? "PDT" : "PST"),
+            Line(utc, "UTC"));
     }
 
     private static string? Nonblank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

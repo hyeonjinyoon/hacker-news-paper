@@ -141,7 +141,7 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
 
         // HTML 구조가 바뀌었거나 HN이 요청을 막았으면 빈 호를 쓰지 않고 멈춘다.
         if (ids.Count == 0)
-            throw new InvalidOperationException($"{Front}?day={day}에서 글을 찾지 못했습니다.");
+            throw new InvalidOperationException($"No stories found at {Front}?day={day}.");
         return ids;
     }
 

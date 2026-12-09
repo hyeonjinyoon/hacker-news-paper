@@ -2,7 +2,7 @@
 @{
     var lang = HttpContext.Language();
     var t = lang.Text;
-    ViewData["Title"] = $"{t.Error} · Hacker Newspaper";
+    ViewData["Title"] = $"{t.Error} - Hacker Newspaper";
     ViewData["NavBase"] = lang.Path("/");
     // 오류 페이지는 /Error로 다시 실행돼 지금 경로가 보던 페이지가 아니다. 언어를 바꾸면 1면으로 보낸다.
     ViewData["LangPath"] = "/";

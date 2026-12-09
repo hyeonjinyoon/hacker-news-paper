@@ -7,23 +7,20 @@
       --window-size=1200,630 --virtual-time-budget=5000 \
       --screenshot="$PWD/src/HnPaper.Web/wwwroot/og.png" "file://$PWD/scripts/og-image.html"
 
-  일본어판·중국어판(wwwroot/og-ja.png, og-zh.png)은 주소 끝에 ?lang=ja, ?lang=zh를 붙이고 --screenshot의 파일 이름을 바꿔 찍는다.
+  중국어판(wwwroot/og-zh.png)은 주소 끝에 ?lang=zh를 붙이고 --screenshot의 파일 이름을 바꿔 찍는다.
 -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-jp-dynamic-subset.min.css">
 <link rel="stylesheet" href="../src/HnPaper.Web/wwwroot/fonts/sarasa-gothic-sc/sarasa-gothic-sc.css">
 <style>
-  /* 색은 사이트(paper.css)와 같다 */
   :root{--fg:#111;--sub:#5a5a5a;--muted:#767676;--line:#e5e5e5;--ph:#f4f4f4}
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{width:1200px;height:630px;overflow:hidden;background:#fff}
   body{display:flex;flex-direction:column;padding:60px 72px 64px;color:var(--fg);font-family:"Pretendard Variable",Pretendard,sans-serif;
     -webkit-font-smoothing:antialiased;word-break:keep-all}
   /* 사이트(paper.css)가 맨 앞에 두는 -apple-system, BlinkMacSystemFont는 두지 않는다. 이 그림은 맥에서 찍으므로 두면 웹폰트 대신 맥의 시스템 글꼴로 찍힌다. */
-  :lang(ja) body{font-family:"Pretendard JP Variable","Hiragino Sans",sans-serif}
   :lang(zh) body{font-family:"Sarasa Gothic SC","PingFang SC",sans-serif}
   .logo{font-family:"Pretendard Variable",Pretendard,sans-serif}
 
@@ -38,7 +35,6 @@
   .copy p{font-size:25px;font-weight:600;color:var(--fg);letter-spacing:-.01em}
   .copy p span{color:var(--line);margin:0 10px;font-weight:400}
 
-  /* 오른쪽: 1면 기사 칸을 줄여 그린 그림(사진 + 제목 줄, 아래 기사 한 줄) */
   .card{padding-left:44px}
   .thumb{aspect-ratio:16/9;background:var(--ph) url("../src/HnPaper.Web/wwwroot/img/gradients/bloom-26.webp") center/cover}
   .bar{height:15px;margin-top:16px;background:#d6d6d6;border-radius:2px}
@@ -68,7 +64,6 @@
   </main>
 <script>
   const copy = {
-    ja: { lang: 'ja', issue: '毎朝発行', edition: '日本語版', headline: ['前日のHacker News', 'トップページ上位30件を', '毎朝日本語で'], features: ['タイトル翻訳', '原文の要約', 'コメント翻訳'] },
     zh: { lang: 'zh-Hans', issue: '每日清晨发行', edition: '中文版', headline: ['前一天 Hacker News', '首页前 30 篇文章', '每天早晨用中文读'], features: ['标题翻译', '原文摘要', '评论翻译'] },
   }[new URLSearchParams(location.search).get('lang')];
   if (copy) {

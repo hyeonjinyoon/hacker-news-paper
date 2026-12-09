@@ -1,6 +1,6 @@
 # Hacker News(paper)
 
-[English](README.md) · [简体中文](README.zh.md) · [日本語](README.ja.md) · 한국어
+[English](README.md) · [简体中文](README.zh.md) · 한국어
 
 전날 Hacker News의 상위 30개 글을 매일 아침 한국어로 번역해, 신문 1면처럼 보여 주는 사이트입니다.<br>
 ASP.NET으로 개발되었습니다.
@@ -34,7 +34,7 @@ Claude Code에서 `/hn-paper-update` 프롬프트 실행 시 기사 업데이트
 // 최신 날짜의 호 생성
 /hn-paper-update
 
-// 특정 호 재생성 (한국어만 있는 지난 호에 일본어·중국어를 채울 때도 사용)
+// 특정 호 재생성
 /hn-paper-update 2026-10-04
 
 // 특정 페이지 재생성

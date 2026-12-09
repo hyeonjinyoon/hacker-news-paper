@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,6 +18,7 @@ public sealed partial class SiteAnalytics : IDisposable
     public const string SearchItem = "analytics.search";
 
     private const int WeekDays = 7;
+    private const int AgentLength = 300;
     private const string CookieName = "hnp_vid";
     private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
     // Grafana 대시보드(~/.local/grafana/hn-paper.build.py)가 이 두 속성과 hnpaper.owners 지표 이름으로 내 기기 몫을 뺀다.
@@ -102,7 +104,6 @@ public sealed partial class SiteAnalytics : IDisposable
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
-    // 내 기기 몫을 따로 보내 대시보드가 빼거나 더할 수 있게 한다. 둘을 더하면 사이트에 보이는 수와 같다.
     private static Measurement<long>[] Split(int all, int self) => [new(all - self), new(self, SelfTag)];
 
     // visitor.id는 visits.db의 visitor와 같은 값이다. 이 속성 때문에 속성 조합이 사람 수만큼 늘어난다.
@@ -152,7 +153,7 @@ public sealed partial class SiteAnalytics : IDisposable
             });
         }
 
-        // 뒤의 LangRouting이 언어 접두어(/jp, /cn)를 떼므로 그 전에 읽는다. 브라우저 비콘이 보내는 location.pathname과 같은 값이어야
+        // 뒤의 LangRouting이 언어 접두어(/cn)를 떼므로 그 전에 읽는다. 브라우저 비콘이 보내는 location.pathname과 같은 값이어야
         // page_views의 (day, path, visitor)가 서로 맞는다.
         var path = http.Request.Path.Value ?? "/";
 
@@ -165,7 +166,7 @@ public sealed partial class SiteAnalytics : IDisposable
                 RecordCrawl(CrawlerName(agent), status, PageType(path), id: null, self: false);
             if (status == StatusCodes.Status404NotFound)
                 RecordNotFound(path, bot: !person, id, self);
-            if (id is not null && IsPage(http.Response) && RecordView(http, id, path, agent, self)
+            if (id is not null && IsPage(http.Response) && RecordView(http, id, address, path, agent, self)
                 && http.Items[SearchItem] is (string query, int results))
                 RecordSearch(query, results, id, self);
         }
@@ -207,7 +208,7 @@ public sealed partial class SiteAnalytics : IDisposable
             {
                 case "click" when beacon.Kind is "original" or "hn" or "external"
                                   && beacon.Host is { Length: > 0 and <= 100 } host && HostPattern().IsMatch(host):
-                    RecordClick(path, beacon.Kind, host.ToLowerInvariant(), id, self);
+                    RecordClick(path, beacon.Kind, host.ToLowerInvariant(), LinkUrl(beacon.Url, host), id, self);
                     return StatusCodes.Status204NoContent;
                 case "depth" when beacon.Depth is 0 or 25 or 50 or 75 or 100 && PageType(path) == "story":
                     RecordDepth(path, beacon.Depth.Value, id, self);
@@ -216,15 +217,8 @@ public sealed partial class SiteAnalytics : IDisposable
                 case "active" when beacon.Seconds is >= 1 and <= 3600:
                     RecordActive(path, beacon.Seconds.Value, id, self);
                     return StatusCodes.Status204NoContent;
-                case "view" when http.Request.Cookies[CookieName] is { } visitor && IdPattern().IsMatch(visitor)
-                                 && (beacon.Tz is null || (beacon.Tz.Length <= 40 && TimeZonePattern().IsMatch(beacon.Tz)))
-                                 && (beacon.Lang is null || (beacon.Lang.Length <= 35 && LanguagePattern().IsMatch(beacon.Lang)))
-                                 && (beacon.Ref is null || beacon.Ref.Length <= 500):
-                    if (beacon.Wd == true || beacon.Tz is null or "UTC" || beacon.Tz.StartsWith("Etc/", StringComparison.Ordinal))
-                        RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), visitor, self);
-                    else
-                        Verify(http, visitor, path, beacon.Tz, beacon.Lang ?? "", beacon.Ref ?? "", self);
-                    return StatusCodes.Status204NoContent;
+                case "view":
+                    return ReadView(http, beacon, address, path, agent, self);
                 default:
                     return StatusCodes.Status400BadRequest;
             }
@@ -235,7 +229,39 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref);
+    private int ReadView(HttpContext http, Beacon beacon, string address, string path, string agent, bool self)
+    {
+        var cookie = http.Request.Cookies[CookieName];
+        var visitor = cookie is not null && IdPattern().IsMatch(cookie) ? cookie : null;
+        var tz = beacon.Tz;
+        var outcome = visitor is null ? "no-cookie"
+            : tz is not null && (tz.Length > 40 || !TimeZonePattern().IsMatch(tz)) ? "bad-tz"
+            : beacon.Wd == true ? "webdriver"
+            : tz is null ? "no-tz"
+            : tz == "UTC" || tz.StartsWith("Etc/", StringComparison.Ordinal) ? "utc-tz"
+            : "verified";
+        RecordViewBeacon(http.Request, outcome, tz ?? "", beacon.Lang ?? "", agent);
+        switch (outcome)
+        {
+            case "no-cookie" or "bad-tz":
+                return StatusCodes.Status400BadRequest;
+            case "verified":
+                var lang = beacon.Lang is { Length: <= 35 } given && LanguagePattern().IsMatch(given) ? given : "";
+                Verify(http, visitor!, address, path, tz!, lang, Trim(beacon.Ref ?? "", 500), self);
+                return StatusCodes.Status204NoContent;
+            default:
+                RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), visitor, self);
+                return StatusCodes.Status204NoContent;
+        }
+    }
+
+    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, string? Url, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref);
+
+    private static string LinkUrl(string? url, string host) =>
+        url is { Length: <= 300 } && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+        && string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase)
+            ? url
+            : "";
     private static readonly JsonSerializerOptions BeaconJson = new() { PropertyNameCaseInsensitive = true };
 
     [GeneratedRegex(@"^[A-Za-z0-9.-]+$")]
@@ -280,6 +306,8 @@ public sealed partial class SiteAnalytics : IDisposable
         return http.Request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 } forwarded ? forwarded : null;
     }
 
+    [GeneratedRegex(@"^/editions/\d{4}-\d{2}/?$")]
+    private static partial Regex MonthPath();
     [GeneratedRegex(@"^/\d{4}-\d{2}-\d{2}/?$")]
     private static partial Regex EditionPath();
     [GeneratedRegex(@"^/\d{4}-\d{2}-\d{2}/\d+/?$")]
@@ -307,6 +335,8 @@ public sealed partial class SiteAnalytics : IDisposable
             "/editions" => "editions",
             "/sitemap.xml" => "sitemap",
             "/robots.txt" => "robots",
+            "/feed.xml" => "feed",
+            _ when MonthPath().IsMatch(rest) => "editions",
             _ when EditionPath().IsMatch(rest) => "edition",
             _ when StoryPath().IsMatch(rest) => "story",
             _ when OgPath().IsMatch(rest) => "og-image",
@@ -422,7 +452,7 @@ public sealed partial class SiteAnalytics : IDisposable
         return agent.Contains("Mozilla/", StringComparison.Ordinal) ? "other-bot" : "other-client";
     }
 
-    private bool RecordView(HttpContext http, string id, string path, string agent, bool self)
+    private bool RecordView(HttpContext http, string id, string address, string path, string agent, bool self)
     {
         var request = http.Request;
         var device = Device(agent);
@@ -435,14 +465,14 @@ public sealed partial class SiteAnalytics : IDisposable
         lock (_gate)
         {
             using (var upsert = Command("""
-                INSERT INTO visits (day, visitor, first_at, last_at, views, source, device, country, revisit, region, region_code, city, ip_tz)
+                INSERT INTO visits (day, visitor, first_at, last_at, views, source, device, country, revisit, region, region_code, city, ip_tz, agent)
                 VALUES ($day, $visitor, $now, $now, 1, $source, $device, $country,
-                        EXISTS (SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day), $region, $regionCode, $city, $ipTz)
+                        EXISTS (SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day), $region, $regionCode, $city, $ipTz, $agent)
                 ON CONFLICT (day, visitor) DO UPDATE SET last_at = excluded.last_at, views = views + 1
                 RETURNING verified
                 """, ("$day", today), ("$visitor", id), ("$now", now), ("$source", Source(request, agent)), ("$device", device),
                 ("$country", country), ("$region", location.Region), ("$regionCode", location.RegionCode),
-                ("$city", location.City), ("$ipTz", location.TimeZone)))
+                ("$city", location.City), ("$ipTz", location.TimeZone), ("$agent", Trim(agent, AgentLength))))
                 verified = upsert.ExecuteScalar() is long flag && flag == 1;
             using (var view = Command("""
                 INSERT INTO page_views (day, path, visitor, views) VALUES ($day, $path, $visitor, 1)
@@ -450,19 +480,20 @@ public sealed partial class SiteAnalytics : IDisposable
                 RETURNING views
                 """, ("$day", today), ("$path", Trim(path, 200)), ("$visitor", id)))
                 first = view.ExecuteScalar() is long views && views == 1;
+            RecordAddress(today, id, address, now);
             if (verified)
                 history = History(id);
         }
 
         if (verified)
             CountPageView(path, device, first, self,
-                new Reader(id, country, location.Region, location.RegionCode, location.City, history.Days, history.First));
+                new Reader(id, country, location.Region, location.RegionCode, location.City, history.Days, history.First, NetworkHash(address)));
         else
             _unverified.Add(1, Mark(new TagList { { "country", country }, { "page.type", PageType(path) }, { "device", device } }, id, self));
         return verified;
     }
 
-    private void Verify(HttpContext http, string visitor, string path, string tz, string lang, string referer, bool self)
+    private void Verify(HttpContext http, string visitor, string address, string path, string tz, string lang, string referer, bool self)
     {
         var request = http.Request;
         var agent = request.Headers.UserAgent.ToString();
@@ -485,21 +516,24 @@ public sealed partial class SiteAnalytics : IDisposable
             {
                 using (var insert = Command($"""
                     INSERT INTO visits (day, visitor, first_at, last_at, views, source, device, country, revisit, region, region_code, city,
-                                        ip_tz, browser_tz, lang, verified)
+                                        ip_tz, browser_tz, lang, verified, agent)
                     VALUES ($day, $visitor, $now, $now, 1, $source, $device, $country,
                             EXISTS (SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day), $region, $regionCode, $city,
-                            $ipTz, $tz, $lang, 1)
+                            $ipTz, $tz, $lang, 1, $agent)
                     ON CONFLICT (day, visitor) DO NOTHING
                     RETURNING {columns}
                     """, ("$day", today), ("$visitor", visitor), ("$now", now), ("$source", Source("", referer, request.Host.Host, agent)),
                     ("$device", device), ("$country", Country(request)), ("$region", location.Region), ("$regionCode", location.RegionCode),
-                    ("$city", location.City), ("$ipTz", location.TimeZone), ("$tz", tz), ("$lang", lang)))
+                    ("$city", location.City), ("$ipTz", location.TimeZone), ("$tz", tz), ("$lang", lang), ("$agent", Trim(agent, AgentLength))))
                     visit = ReadVisit(insert);
                 if (visit is not null)
+                {
                     Execute("""
                         INSERT INTO page_views (day, path, visitor, views) VALUES ($day, $path, $visitor, 1)
                         ON CONFLICT (day, path, visitor) DO NOTHING
                         """, ("$day", today), ("$path", Trim(path, 200)), ("$visitor", visitor));
+                    RecordAddress(today, visitor, address, now);
+                }
             }
             if (visit is not null)
             {
@@ -522,7 +556,37 @@ public sealed partial class SiteAnalytics : IDisposable
             { "ip.country", v.Country }, { "tz.country", tzCountry }, { "browser.timezone", tz },
             { "language", lang.Split('-')[0].ToLowerInvariant() }, { "location.match", match }, { "counting", "js" },
         }, visitor, self));
-        CountPageView(path, v.Device, firstToday: true, self, new Reader(visitor, v.Country, v.Region, v.RegionCode, v.City, history.Days, history.First));
+        CountPageView(path, v.Device, firstToday: true, self,
+            new Reader(visitor, v.Country, v.Region, v.RegionCode, v.City, history.Days, history.First, NetworkHash(address)));
+    }
+
+    private void RecordAddress(string day, string visitor, string address, long now)
+    {
+        if (ParseAddress(address) is not { } ip)
+            return;
+        Execute("""
+            INSERT INTO visitor_ips (day, visitor, ip, network, first_at, last_at, views)
+            VALUES ($day, $visitor, $ip, $network, $now, $now, 1)
+            ON CONFLICT (day, visitor, ip) DO UPDATE SET last_at = excluded.last_at, views = views + 1
+            """, ("$day", day), ("$visitor", visitor), ("$ip", ip.ToString()), ("$network", Network(ip)), ("$now", now));
+    }
+
+    private static IPAddress? ParseAddress(string address)
+    {
+        if (!IPAddress.TryParse(address, out var ip))
+            return null;
+        return ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+    }
+
+    private string NetworkHash(string address) => ParseAddress(address) is { } ip ? Hash(Network(ip)) : "";
+
+    private static string Network(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetworkV6)
+            return ip.ToString();
+        var bytes = ip.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
     }
 
     // 방문한 날 수는 자바스크립트 확인 전 날도 센다. 재방문 판정(visits.revisit)과 같은 기준이다.
@@ -544,7 +608,8 @@ public sealed partial class SiteAnalytics : IDisposable
         return (Text(0), Text(1), Text(2), !row.IsDBNull(3) && row.GetInt64(3) == 1, Optional(4), Optional(5), Optional(6));
     }
 
-    private readonly record struct Reader(string Id, string Country, string Region, string RegionCode, string City, int Days, string First);
+    private readonly record struct Reader(
+        string Id, string Country, string Region, string RegionCode, string City, int Days, string First, string IpHash);
 
     // Grafana "최근에 읽힌 페이지" 표가 visitor.id로 읽은 사람을 가르고, country·region·region.code·city와 visitor.days·visitor.first로
     // 그 사람의 지역·리텐션을 보인다.
@@ -556,7 +621,7 @@ public sealed partial class SiteAnalytics : IDisposable
             { "page.lang", LangRouting.Split(path).Lang.Code },
             { "device", device }, { "visitor.days", reader.Days }, { "visitor.first", reader.First },
             { "country", reader.Country }, { "region", reader.Region }, { "region.code", reader.RegionCode }, { "city", reader.City },
-            { "counting", "js" },
+            { "ip.hash", reader.IpHash }, { "counting", "js" },
         }, reader.Id, self);
         _pageViews.Add(1, tags);
         if (firstToday)
@@ -571,6 +636,16 @@ public sealed partial class SiteAnalytics : IDisposable
                 ON CONFLICT (day, crawler, status, page_type) DO UPDATE SET requests = requests + 1
                 """, ("$day", Today()), ("$crawler", crawler), ("$status", status), ("$type", pageType));
         _crawls.Add(1, Mark(new TagList { { "crawler.name", crawler }, { "http.response.status_code", status }, { "page.type", pageType } }, id, self));
+    }
+
+    private void RecordViewBeacon(HttpRequest request, string outcome, string tz, string lang, string agent)
+    {
+        lock (_gate)
+            Execute("""
+                INSERT INTO view_beacons (day, outcome, country, tz, lang, agent, count) VALUES ($day, $outcome, $country, $tz, $lang, $agent, 1)
+                ON CONFLICT (day, outcome, country, tz, lang, agent) DO UPDATE SET count = count + 1
+                """, ("$day", Today()), ("$outcome", outcome), ("$country", Country(request)), ("$tz", Trim(tz, 40)), ("$lang", Trim(lang, 35)),
+                ("$agent", Trim(agent, AgentLength)));
     }
 
     private void RecordNotFound(string path, bool bot, string? id, bool self)
@@ -594,14 +669,17 @@ public sealed partial class SiteAnalytics : IDisposable
         _searches.Add(1, Mark(new TagList { { "search.query", query }, { "search.results", results }, { "counting", "js" } }, id, self));
     }
 
-    private void RecordClick(string path, string kind, string host, string id, bool self)
+    private void RecordClick(string path, string kind, string host, string url, string id, bool self)
     {
         lock (_gate)
             Execute("""
                 INSERT INTO clicks (day, path, kind, host, count) VALUES ($day, $path, $kind, $host, 1)
                 ON CONFLICT (day, path, kind, host) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$kind", kind), ("$host", host));
-        _clicks.Add(1, Mark(new TagList { { "link.kind", kind }, { "link.host", host }, { "page.path", path } }, id, self));
+        var tags = new TagList { { "link.kind", kind }, { "link.host", host }, { "page.path", path } };
+        if (url.Length > 0)
+            tags.Add("link.url", url);
+        _clicks.Add(1, Mark(tags, id, self));
     }
 
     private void RecordDepth(string path, int depth, string id, bool self)
@@ -651,6 +729,28 @@ public sealed partial class SiteAnalytics : IDisposable
             }
             return _counts;
         }
+    }
+
+    private const string RepoUrl = "https://github.com/hyeonjinyoon/hacker-news-paper";
+
+    public IResult OpenRepo(HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers["X-Robots-Tag"] = "noindex";
+        var from = http.Request.Query["from"].ToString();
+        var agent = http.Request.Headers.UserAgent.ToString();
+        if (PublicAddress(http) is not null && IsPerson(agent) && http.Request.Cookies[CookieName] is { } id && IdPattern().IsMatch(id)
+            && from.Length <= 200 && PageType(from) is not "other")
+        {
+            try
+            {
+                RecordClick(from, "external", "github.com", RepoUrl, id, _owners.Contains(id));
+            }
+            catch (SqliteException)
+            {
+            }
+        }
+        return Results.Redirect(RepoUrl);
     }
 
     // 내 기기도 기록은 그대로 하고 지표에 표시만 붙인다(빼는 건 대시보드가 한다). 사이트에 보이는 방문자 수는 일부러 내 기기도 센다.
@@ -731,6 +831,15 @@ public sealed partial class SiteAnalytics : IDisposable
                 day TEXT NOT NULL, path TEXT NOT NULL, visitor TEXT NOT NULL, seconds INTEGER NOT NULL,
                 PRIMARY KEY (day, path, visitor)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS owners (visitor TEXT NOT NULL PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS visitor_ips (
+                day TEXT NOT NULL, visitor TEXT NOT NULL, ip TEXT NOT NULL, network TEXT NOT NULL,
+                first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, views INTEGER NOT NULL,
+                PRIMARY KEY (day, visitor, ip)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS visitor_ips_by_network ON visitor_ips (network, day);
+            CREATE TABLE IF NOT EXISTS view_beacons (
+                day TEXT NOT NULL, outcome TEXT NOT NULL, country TEXT NOT NULL, tz TEXT NOT NULL, lang TEXT NOT NULL, agent TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                PRIMARY KEY (day, outcome, country, tz, lang, agent)) WITHOUT ROWID;
             """);
         var columns = new HashSet<string>(StringComparer.Ordinal);
         using (var info = Command("PRAGMA table_info(visits)"))
@@ -743,7 +852,7 @@ public sealed partial class SiteAnalytics : IDisposable
                  {
                      ("source", "TEXT"), ("device", "TEXT"), ("country", "TEXT"), ("revisit", "INTEGER"),
                      ("region", "TEXT"), ("region_code", "TEXT"), ("city", "TEXT"), ("ip_tz", "TEXT"), ("browser_tz", "TEXT"), ("lang", "TEXT"),
-                     ("verified", "INTEGER"),
+                     ("verified", "INTEGER"), ("agent", "TEXT"),
                  })
         {
             if (!columns.Contains(column))

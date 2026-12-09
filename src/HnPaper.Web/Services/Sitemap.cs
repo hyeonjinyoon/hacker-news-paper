@@ -4,7 +4,6 @@ using System.Xml.Linq;
 namespace HnPaper.Web.Services;
 
 /// <summary>
-/// 번역 전인 호는 영어 제목만 있어 뺀다. lastmod는 그 페이지가 쓰는 번역본 파일을 마지막으로 고친 시각이다.
 /// 같은 페이지의 다른 언어 주소는 xhtml:link(hreflang)로 묶는다. _Layout의 &lt;link rel="alternate"&gt;와 같은 짝이어야 한다.
 /// </summary>
 public static class Sitemap
@@ -37,13 +36,13 @@ public static class Sitemap
     {
         var editionPages = new List<(string, DateTime)>();
         var stamps = new List<DateTime>();
+        var monthStamps = new Dictionary<string, DateTime>();
         string? newer = null;
         foreach (var info in store.List(lang).Where(e => e.Translated))
         {
             if (store.Load(lang, info.Date) is not { } edition)
                 continue;
 
-            // 기사 페이지는 본문 번역본과 댓글 번역본을, 호의 1면은 제목 번역본과 기사들의 본문 번역본(요약 첫 문단)을 쓴다.
             var editionStamp = Stamp(options.TitlesPath(lang, info.Date));
             var storyPages = new List<(string, DateTime)>();
             foreach (var story in edition.All)
@@ -58,16 +57,17 @@ public static class Sitemap
                 editionPages.Add(($"/{info.Date}", Max(editionStamp, Stamp(options.TitlesPath(lang, newer)))));
             editionPages.AddRange(storyPages);
             stamps.Add(editionStamp);
+            monthStamps[info.Date[..7]] = Max(monthStamps.GetValueOrDefault(info.Date[..7]), editionStamp);
             newer = info.Date;
         }
 
         if (stamps.Count == 0 && !lang.IsDefault)
             return [];
 
-        // 1면(/)은 가장 최근 호를, 지난 호(/editions)는 모든 호의 머리기사를 보여 준다.
         var latest = stamps.Count > 0 ? stamps[0] : DateTime.MinValue;
-        var newest = stamps.Count > 0 ? stamps.Max() : DateTime.MinValue;
-        return [("/", latest), ("/editions", newest), .. editionPages];
+        var months = EditionStore.Months(store.List(lang));
+        var monthPages = months.Skip(1).Where(monthStamps.ContainsKey).Select(m => ($"/editions/{m}", monthStamps[m]));
+        return [("/", latest), ("/editions", months.Count > 0 ? monthStamps.GetValueOrDefault(months[0]) : DateTime.MinValue), .. monthPages, .. editionPages];
     }
 
     private static XElement Url(string siteUrl, Lang lang, string path, DateTime lastModified, List<Lang> alternates) =>

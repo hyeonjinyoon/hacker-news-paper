@@ -107,7 +107,7 @@ public sealed class BrowserFetcher : IAsyncDisposable
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"브라우저로 열지 못함: {uri} ({e.GetType().Name}: {e.Message.Split('\n')[0]})");
+            Console.Error.WriteLine($"Couldn't open in a browser: {uri} ({e.GetType().Name}: {e.Message.Split('\n')[0]})");
         }
         finally
         {
@@ -127,7 +127,7 @@ public sealed class BrowserFetcher : IAsyncDisposable
         catch (Exception e)
         {
             _unavailable = true;
-            Console.Error.WriteLine($"브라우저를 띄우지 못했습니다: {e.Message.Split('\n')[0]}");
+            Console.Error.WriteLine($"Couldn't start the browser: {e.Message.Split('\n')[0]}");
         }
         return _browser;
     }

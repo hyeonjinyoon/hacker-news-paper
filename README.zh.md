@@ -1,6 +1,6 @@
 # Hacker News(paper)
 
-[English](README.md) · 简体中文 · [日本語](README.ja.md) · [한국어](README.ko.md)
+[English](README.md) · 简体中文 · [한국어](README.ko.md)
 
 每天早晨把前一天 Hacker News 排名前 30 的文章翻译成中文，并像报纸头版一样呈现的网站。<br>
 使用 ASP.NET 开发。
@@ -34,7 +34,7 @@
 // 生成最新日期的一期
 /hn-paper-update
 
-// 重新生成指定的一期（也用于给只有韩语的往期补上日语和中文）
+// 重新生成指定的一期
 /hn-paper-update 2026-10-04
 
 // 重新生成指定的页面

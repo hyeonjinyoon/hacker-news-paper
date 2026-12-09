@@ -6,23 +6,24 @@ namespace HnPaper.Web.Services;
 // 언어마다 주소를 나눈 것은 검색엔진이 따로 색인하게 하려는 것이다(같은 주소에서 쿠키로 언어만 바꾸면 한 언어만 색인된다).
 public sealed class Lang
 {
-    public static readonly Lang Ko = new("ko", "", "KR", "한국어", "한국어", "ko", "ko_KR", "ko-KR", UiText.Ko);
-    public static readonly Lang Ja = new("ja", "/jp", "JP", "日本語", "일본어", "ja", "ja_JP", "ja-JP", UiText.Ja);
-    public static readonly Lang Zh = new("zh", "/cn", "CN", "简体中文", "중국어", "zh-Hans", "zh_CN", "zh-CN", UiText.Zh);
+    public static readonly Lang Ko = new("ko", "", "KR", "한국어", "Korean", "ko", "ko_KR", "ko-KR", "Asia/Seoul", "KST", UiText.Ko);
+    public static readonly Lang Zh = new("zh", "/cn", "CN", "简体中文", "Chinese", "zh-Hans", "zh_CN", "zh-CN", "Asia/Shanghai", "CST", UiText.Zh);
 
-    public static readonly IReadOnlyList<Lang> All = [Ko, Ja, Zh];
-    public static readonly IReadOnlyList<Lang> Menu = [Zh, Ja, Ko];
+    public static readonly IReadOnlyList<Lang> All = [Ko, Zh];
+    public static readonly IReadOnlyList<Lang> Menu = [Zh, Ko];
 
-    private Lang(string code, string prefix, string label, string name, string koreanName, string htmlLang, string ogLocale, string culture, UiText text)
+    private Lang(string code, string prefix, string label, string name, string englishName, string htmlLang, string ogLocale, string culture, string zone, string zoneName, UiText text)
     {
         Code = code;
         Prefix = prefix;
         Label = label;
         Name = name;
-        KoreanName = koreanName;
+        EnglishName = englishName;
         HtmlLang = htmlLang;
         OgLocale = ogLocale;
         Culture = CultureInfo.GetCultureInfo(culture);
+        Zone = TimeZoneInfo.FindSystemTimeZoneById(zone);
+        ZoneName = zoneName;
         Text = text;
     }
 
@@ -30,10 +31,12 @@ public sealed class Lang
     public string Prefix { get; }
     public string Label { get; }
     public string Name { get; }
-    public string KoreanName { get; }
+    public string EnglishName { get; }
     public string HtmlLang { get; }
     public string OgLocale { get; }
     public CultureInfo Culture { get; }
+    public TimeZoneInfo Zone { get; }
+    public string ZoneName { get; }
     public UiText Text { get; }
 
     public bool IsDefault => ReferenceEquals(this, Ko);
@@ -51,6 +54,7 @@ public static partial class LangRouting
     // 크롬이 쿠키 수명을 400일로 자른다.
     private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
     private static readonly object ItemKey = new();
+    private const string ClosedPrefix = "/jp";
 
     public static Lang Language(this HttpContext http) => http.Items[ItemKey] as Lang ?? Lang.Ko;
 
@@ -58,6 +62,14 @@ public static partial class LangRouting
     {
         var request = http.Request;
         var path = request.Path.Value ?? "/";
+        if (path == ClosedPrefix || path.StartsWith(ClosedPrefix + "/", StringComparison.Ordinal))
+        {
+            var moved = path[ClosedPrefix.Length..];
+            if (moved.Length < 2 || moved[1] is '/' or '\\')
+                moved = "/";
+            http.Response.Redirect(new PathString(moved).ToUriComponent() + request.QueryString.ToUriComponent(), permanent: true);
+            return Task.CompletedTask;
+        }
         var (lang, rest) = Split(path);
         if (!lang.IsDefault)
         {
@@ -107,7 +119,7 @@ public static partial class LangRouting
     }
 
     // to는 브라우저가 보낸 값이라 사이트 안의 경로일 때만 쓴다("//evil.example", "/\evil.example"은 다른 사이트로 간다).
-    // 언어 접두어를 뗀 뒤에 봐야 "/jp//evil.example"도 걸린다.
+    // 언어 접두어를 뗀 뒤에 봐야 "/cn//evil.example"도 걸린다.
     // _Lang.cshtml은 퍼센트 인코딩한 값을 보낸다. 그 밖의 글자(한글, 공백, 제어 문자)는 Location 헤더에 넣을 수 없다.
     private static string Localize(Lang lang, string? to)
     {
@@ -163,6 +175,6 @@ public static partial class LangRouting
         return best;
     }
 
-    [GeneratedRegex(@"^/(?:(?:editions|search)?|\d{4}-\d{2}-\d{2}(?:/\d+)?)/?$")]
+    [GeneratedRegex(@"^/(?:(?:editions(?:/\d{4}-\d{2})?|search)?|\d{4}-\d{2}-\d{2}(?:/\d+)?)/?$")]
     private static partial Regex PagePath();
 }

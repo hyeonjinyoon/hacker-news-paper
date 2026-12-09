@@ -7,15 +7,13 @@
     var item = Model.Item;
     var lang = e.Lang;
     var t = lang.Text;
-    ViewData["Title"] = $"{s.Title} · Hacker Newspaper";
+    ViewData["Title"] = $"{s.Title} - Hacker Newspaper";
     ViewData["DateLabel"] = e.DateLabel;
     ViewData["NavBase"] = e.Href;
     ViewData["Canonical"] = $"/{e.Date}/{s.Raw.Id}";
     ViewData["Alternates"] = Model.Alternates;
     ViewData["Robots"] = !lang.IsDefault && !e.Translated ? "noindex" : null;
-    // 뉴욕타임스·동아일보 기사 페이지처럼 상단을 1면보다 작게 한 줄로 둔다.
     ViewData["CompactHeader"] = true;
-    // 링크를 공유하면 사이트 공용 이미지 대신 이 기사의 제목·대표 이미지를 그린 이미지와 요약 첫 문단이 보인다.
     ViewData["OgType"] = "article";
     ViewData["OgTitle"] = s.Title;
     ViewData["OgDescription"] = s.Summary;
@@ -23,7 +21,6 @@
     var split = s.IsSelfPost && item.Translated ? item.SplitLead() : null;
     var body = MarkdownRenderer.RenderBody(split?.Body ?? item.Body);
 }
-@* 동아일보 기사 페이지와 같은 칸 배치: 왼쪽 232px(비워 둠) · 본문 684px · 오른쪽 많이 본 뉴스 300px. 제목을 누르면 원문이, 원제를 누르면 Hacker News 글이, 댓글 제목을 누르면 Hacker News 댓글란이 열린다. *@
 <div class="story-page">
   <header class="article-head">
     <nav class="crumbs" aria-label="@t.Breadcrumb"><a href="@e.Href">@string.Format(t.Edition, e.Date)</a><span>@string.Format(t.Rank, s.Raw.Rank)</span></nav>
@@ -41,7 +38,6 @@
       <section class="article-text">
         @if (split is { } parts)
         {
-          @* HN 본문 글은 첫 문단(굵은 한 줄 요약)을 "요약"으로, 나머지 전문 번역과 HN 반응을 "본문"으로 나눠 보여 준다. *@
           <h2>@t.Summary</h2>
           <div class="md">@MarkdownRenderer.Render(parts.Lead)</div>
           <h2 class="body-head">@t.Body</h2>
@@ -194,9 +190,6 @@
       })();
       </script>
 
-      @* 본문 끝의 원문 링크. Slack이 링크를 펼쳐 보여 주는 미리보기처럼 원문의 사이트·원제·og 설명을 그대로 보여 준다.
-         대표 이미지는 본문 위에 이미 있으므로 넣지 않는다. 칸 어디를 눌러도 원문이 열린다.
-         파비콘은 원문 사이트의 /favicon.ico를 쓰고, 없으면 지운다. *@
       <aside class="unfurl linkbox" aria-label="@t.OriginalLink">
         <p class="unfurl-site">
           @if (Uri.TryCreate(s.SourceUrl, UriKind.Absolute, out var source))
@@ -243,9 +236,6 @@
       @if (item.Comments.Count > 0)
       {
         <script>
-        // HN 댓글란처럼 메타 줄 끝의 [–]를 누르면 그 댓글과 딸린 답글을 모두 접고, 접힌 댓글 수를 [N개 더]로 보여 준다.
-        // 댓글은 깊이만 가진 평평한 목록이므로, 뒤따르는 댓글 가운데 깊이가 더 깊은 것까지를 딸린 답글로 본다.
-        // 펼칠 때 안쪽에서 따로 접어 둔 댓글은 접힌 채로 둔다. 스크립트가 없으면 버튼 없이 모두 펼쳐 보인다.
         (() => {
           const items = [...document.querySelectorAll('.comment-list > .comment')];
           const depth = items.map(li => Number(li.dataset.depth));
@@ -296,7 +286,7 @@
     <nav class="story-nav" aria-label="@t.StoryNav">
       @if (Model.Prev is { } prev)
       {
-        <a class="prev" href="@prev.Href"><span>@string.Format(t.PrevStory, string.Format(t.Rank, prev.Raw.Rank))</span><strong>@prev.Title</strong></a>
+        <a class="prev" href="@prev.Href"><span class="label"><span>← @t.PrevStory</span><span>@string.Format(t.Rank, prev.Raw.Rank)</span></span><strong>@prev.Title</strong></a>
       }
       else
       {
@@ -305,7 +295,7 @@
       <a class="home" href="@e.Href">@t.ToFrontPage</a>
       @if (Model.Next is { } next)
       {
-        <a class="next" href="@next.Href"><span>@string.Format(t.NextStory, string.Format(t.Rank, next.Raw.Rank))</span><strong>@next.Title</strong></a>
+        <a class="next" href="@next.Href"><span class="label"><span>@t.NextStory</span><span>@string.Format(t.Rank, next.Raw.Rank) →</span></span><strong>@next.Title</strong></a>
       }
     </nav>
   </main>

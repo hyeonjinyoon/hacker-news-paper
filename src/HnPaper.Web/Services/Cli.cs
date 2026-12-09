@@ -6,7 +6,7 @@ public static class Cli
 {
     private const int StoryCount = 30;
     private const int DefaultComments = 30;
-    // hn-paper-article.md가 "30,000자에서 잘림"과 함께 이 숫자를 적어 두었다. 바꾸면 그쪽도 고친다.
+    // hn-paper-article.md가 "truncated at 30,000 characters"와 함께 이 숫자를 적어 두었다. 바꾸면 그쪽도 고친다.
     private const int PageTextLimit = 30_000;
     private const int BrowserSlots = 6;
 
@@ -50,7 +50,7 @@ public static class Cli
 
         var images = edition.Stories.Count(s => s.Image is not null);
         var descriptions = edition.Stories.Count(s => s.Description is not null);
-        Console.WriteLine($"수집 완료: {edition.Date} · {edition.Stories.Count}개 (이미지 {images}, WebP 이미지 {thumbs.Made}, 설명 {descriptions}, 기사별 댓글 파일 {totals.Count}, 브라우저로 다시 연 원문 {browser.Opened}, HN 본문 링크에서 찾은 이미지 {collector.FromTextLinks}, [dupe]로 뺀 글 {collector.Dupes.Count})");
+        Console.WriteLine($"Collected: {edition.Date} · stories {edition.Stories.Count} (images {images}, WebP images {thumbs.Made}, descriptions {descriptions}, comment files {totals.Count}, sources reopened in a browser {browser.Opened}, images found in HN text links {collector.FromTextLinks}, dropped as [dupe] {collector.Dupes.Count})");
         Console.WriteLine(path);
         return 0;
     }
@@ -60,7 +60,7 @@ public static class Cli
         var date = args.Length > 1 ? args[1] : null;
         if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
         {
-            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: collect-items 2026-10-04");
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: collect-items 2026-10-04");
             return 2;
         }
 
@@ -69,7 +69,7 @@ public static class Cli
         var totals = await new HnCollector(http).CollectItemsAsync(edition, CommentLimit(args),
             id => options.RawItemPath(date, id), CancellationToken.None);
         PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(edition, totals));
-        Console.WriteLine($"기사별 댓글 수집 완료: {date} · {totals.Count}/{edition.Stories.Count}개");
+        Console.WriteLine($"Collected comments: {date} · stories {totals.Count}/{edition.Stories.Count}");
         return totals.Count == edition.Stories.Count ? 0 : 1;
     }
 
@@ -78,14 +78,14 @@ public static class Cli
         var date = args.Length > 1 ? args[1] : null;
         if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
         {
-            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: collect-thumbs 2026-10-04");
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: collect-thumbs 2026-10-04");
             return 2;
         }
 
         var edition = PaperJson.Read<RawEdition>(options.RawPath(date))!;
         using var http = HnCollector.CreateHttpClient();
         var (made, skipped) = await new ThumbnailMaker(http, options).MakeAllAsync(edition, CancellationToken.None);
-        Console.WriteLine($"대표 이미지 압축 완료: {date} · {made}개 저장, {skipped}개는 원본 주소 사용(내려받기·디코딩 실패)");
+        Console.WriteLine($"Compressed images: {date} · saved {made}, kept the source URL {skipped} (download or decoding failed)");
         return 0;
     }
 
@@ -94,7 +94,7 @@ public static class Cli
         var date = args.Length > 1 ? args[1] : null;
         if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
         {
-            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: collect-fill 2026-10-04");
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: collect-fill 2026-10-04");
             return 2;
         }
 
@@ -115,10 +115,10 @@ public static class Cli
         var keptIds = filled.Stories.Select(s => s.Id).ToHashSet();
         var removed = edition.Stories.Where(s => !keptIds.Contains(s.Id)).ToList();
         foreach (var story in removed)
-            Console.WriteLine($"뺌: {story.Rank}위 {story.Id} {story.Title} ({(story.Excluded ? $"{story.Type}, {story.By}, {story.Points?.ToString() ?? "-"}포인트" : collector.Dupes.Contains(story.Id) ? "HN [dupe] 표시" : "앞 순위 글과 같은 원문이나 같은 사이트·제목")})");
-        Console.WriteLine($"보충 완료: {date} · {removed.Count}개 뺌, {added.Count}개 추가 (WebP 이미지 {thumbs.Made}, 기사별 댓글 파일 {totals.Count})");
+            Console.WriteLine($"Dropped: #{story.Rank} {story.Id} {story.Title} ({(story.Excluded ? $"{story.Type}, {story.By}, {story.Points?.ToString() ?? "-"} points" : collector.Dupes.Contains(story.Id) ? "marked [dupe] on HN" : "same source, or same site and title, as a higher-ranked story")})");
+        Console.WriteLine($"Filled: {date} · dropped {removed.Count}, added {added.Count} (WebP images {thumbs.Made}, comment files {totals.Count})");
         foreach (var story in added)
-            Console.WriteLine($"{story.Rank}위 {story.Id} {story.Title}");
+            Console.WriteLine($"#{story.Rank} {story.Id} {story.Title}");
         return 0;
     }
 
@@ -127,7 +127,7 @@ public static class Cli
         var date = args.Length > 1 ? args[1] : null;
         if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
         {
-            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: recollect 2026-10-04");
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: recollect 2026-10-04");
             return 2;
         }
 
@@ -142,15 +142,15 @@ public static class Cli
         var newIds = recollected.Stories.Select(s => s.Id).ToHashSet();
         var removed = edition.Stories.Where(s => !newIds.Contains(s.Id)).ToList();
         var kept = recollected.Stories.Where(s => oldById.ContainsKey(s.Id)).ToList();
-        Console.WriteLine($"다시 수집{(dryRun ? "(미리보기)" : "")}: {date} ({recollected.Day} UTC 목록) · 그대로 {kept.Count}개(같은 순위 {kept.Count(s => oldById[s.Id].Rank == s.Rank)}), 빠짐 {removed.Count}개, 새로 {added.Count}개");
+        Console.WriteLine($"Recollected{(dryRun ? " (dry run)" : "")}: {date} ({recollected.Day} UTC list) · kept {kept.Count} (same rank {kept.Count(s => oldById[s.Id].Rank == s.Rank)}), removed {removed.Count}, new {added.Count}");
         foreach (var story in removed)
-            Console.WriteLine($"빠짐: {story.Rank}위 {story.Id} {story.Title}");
+            Console.WriteLine($"Removed: #{story.Rank} {story.Id} {story.Title}");
         foreach (var story in added)
-            Console.WriteLine($"새로: {story.Rank}위 {story.Id} {story.Title}");
+            Console.WriteLine($"New: #{story.Rank} {story.Id} {story.Title}");
         foreach (var story in kept.Where(s => oldById[s.Id].Rank != s.Rank))
-            Console.WriteLine($"순위: {oldById[story.Id].Rank}위 → {story.Rank}위 {story.Id} {story.Title}");
+            Console.WriteLine($"Rank: #{oldById[story.Id].Rank} → #{story.Rank} {story.Id} {story.Title}");
         foreach (var story in kept.Where(s => oldById[s.Id].Title != s.Title))
-            Console.WriteLine($"제목 바뀜: {story.Rank}위 {story.Id} {oldById[story.Id].Title} → {story.Title}");
+            Console.WriteLine($"Title changed: #{story.Rank} {story.Id} {oldById[story.Id].Title} → {story.Title}");
         if (dryRun)
             return 0;
 
@@ -161,7 +161,7 @@ public static class Cli
             id => options.RawItemPath(date, id), CancellationToken.None);
         PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(recollected, totals));
         var thumbs = await new ThumbnailMaker(http, options).MakeAllAsync(addedOnly, CancellationToken.None);
-        Console.WriteLine($"저장: {options.RawPath(date)} (새 기사의 WebP 이미지 {thumbs.Made}, 기사별 댓글 파일 {totals.Count}/{added.Count}, 브라우저로 다시 연 원문 {browser.Opened})");
+        Console.WriteLine($"Saved: {options.RawPath(date)} (WebP images for new stories {thumbs.Made}, comment files {totals.Count}/{added.Count}, sources reopened in a browser {browser.Opened})");
         return totals.Count == added.Count ? 0 : 1;
     }
 
@@ -170,22 +170,22 @@ public static class Cli
         var date = args.Length > 1 ? args[1] : null;
         if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
         {
-            Console.Error.WriteLine("수집본이 있는 날짜를 주세요. 예: reuse 2026-10-04");
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: reuse 2026-10-04");
             return 2;
         }
         if (LangOption(args) is not { } lang)
             return 2;
 
         var result = TranslationReuse.Apply(options, lang, date);
-        Console.WriteLine($"번역 재사용: {date} ({lang.KoreanName})");
-        Console.WriteLine($"제목: 이 호 {result.Titles.Kept}개, 지난 호에서 가져옴 {result.Titles.Carried}개, 새로 번역 {result.Titles.Missing}개");
-        Console.WriteLine($"본문: 이 호 {result.Bodies.Kept}개, 지난 호에서 가져옴 {result.Bodies.Carried}개, 새로 작성 {result.Bodies.Missing}개");
-        Console.WriteLine($"댓글: 이 호 {result.Comments.Kept}개, 지난 호에서 가져옴 {result.Comments.Carried}개, 새로 번역 {result.Comments.Missing}개");
+        Console.WriteLine($"Reused translations: {date} ({lang.EnglishName})");
+        Console.WriteLine($"Titles: in this edition {result.Titles.Kept}, carried from past editions {result.Titles.Carried}, to translate {result.Titles.Missing}");
+        Console.WriteLine($"Bodies: in this edition {result.Bodies.Kept}, carried from past editions {result.Bodies.Carried}, to write {result.Bodies.Missing}");
+        Console.WriteLine($"Comments: in this edition {result.Comments.Kept}, carried from past editions {result.Comments.Carried}, to translate {result.Comments.Missing}");
         if (result.NeedTitle.Count > 0)
         {
-            Console.WriteLine("제목을 새로 번역할 기사:");
+            Console.WriteLine("Stories whose titles need translating:");
             foreach (var story in result.NeedTitle)
-                Console.WriteLine($"{story.Rank}위 {story.Id} {story.Title}");
+                Console.WriteLine($"#{story.Rank} {story.Id} {story.Title}");
         }
         return 0;
     }
@@ -199,19 +199,19 @@ public static class Cli
         if (date is null || !Kst.DatePattern.IsMatch(date) || args.Length < 3 || !long.TryParse(args[2], out id)
             || !File.Exists(options.RawItemPath(date, id)) || !File.Exists(options.NewCommentsPath(lang, date, id)))
         {
-            Console.Error.WriteLine($"날짜와 기사 id를 주고, 새로 번역한 댓글을 data/{lang.Code}/{{날짜}}/{{id}}.comments.new.json에 먼저 쓰세요. 예: merge-comments 2026-10-04 49949235{(lang.IsDefault ? "" : $" --lang {lang.Code}")}");
+            Console.Error.WriteLine($"Give a date and a story id, and first write the new comment translations to data/{lang.Code}/{{date}}/{{id}}.comments.new.json. Example: merge-comments 2026-10-04 49949235{(lang.IsDefault ? "" : $" --lang {lang.Code}")}");
             return 2;
         }
 
         try
         {
             var counts = TranslationReuse.MergeComments(options, lang, date, id);
-            Console.WriteLine($"댓글 병합: {id} · 새 번역 {counts.Carried}개 + 기존 {counts.Kept}개, 빠진 댓글 {counts.Missing}개");
+            Console.WriteLine($"Merged comments: {id} · new {counts.Carried} + existing {counts.Kept}, missing {counts.Missing}");
             return counts.Missing == 0 ? 0 : 1;
         }
         catch (System.Text.Json.JsonException e)
         {
-            Console.Error.WriteLine($"새 댓글 번역 파일을 읽지 못했습니다: {e.Message}");
+            Console.Error.WriteLine($"Couldn't read the new comment translation file: {e.Message}");
             return 1;
         }
     }
@@ -223,14 +223,14 @@ public static class Cli
         var date = args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : LatestRawDate(options);
         if (date is null || !Kst.DatePattern.IsMatch(date))
         {
-            Console.Error.WriteLine("검사할 날짜를 찾지 못했습니다. 예: validate 2026-10-04");
+            Console.Error.WriteLine("Couldn't find a date to validate. Example: validate 2026-10-04");
             return 2;
         }
         var onlyIds = args.Skip(2).Select(a => long.TryParse(a, out var id) ? id : (long?)null).OfType<long>().ToHashSet();
         var part = Option(args, "--part");
         if (part is not (null or "body" or "comments"))
         {
-            Console.Error.WriteLine("--part는 body 또는 comments만 쓸 수 있습니다.");
+            Console.Error.WriteLine("--part takes body or comments.");
             return 2;
         }
 
@@ -238,12 +238,12 @@ public static class Cli
         var titlesPath = options.TitlesPath(lang, date);
         if (!File.Exists(rawPath))
         {
-            Console.Error.WriteLine($"수집본이 없습니다: {rawPath}");
+            Console.Error.WriteLine($"Raw edition not found: {rawPath}");
             return 2;
         }
         if (!File.Exists(titlesPath))
         {
-            Console.Error.WriteLine($"번역본이 없습니다: {titlesPath}");
+            Console.Error.WriteLine($"Title translation not found: {titlesPath}");
             return 1;
         }
 
@@ -256,7 +256,7 @@ public static class Cli
         }
         catch (System.Text.Json.JsonException e)
         {
-            Console.Error.WriteLine($"JSON을 읽지 못했습니다: {e.Message}");
+            Console.Error.WriteLine($"Couldn't read JSON: {e.Message}");
             return 1;
         }
 
@@ -278,17 +278,17 @@ public static class Cli
             }
             catch (System.Text.Json.JsonException e)
             {
-                errors.Add($"{story.Rank}위(id {story.Id}) 중간 페이지 JSON을 읽지 못했습니다: {e.Message}");
+                errors.Add($"#{story.Rank} (id {story.Id}) story page: couldn't read JSON: {e.Message}");
             }
         }
 
         foreach (var warning in warnings)
-            Console.WriteLine($"경고: {warning}");
+            Console.WriteLine($"warning: {warning}");
         foreach (var error in errors)
-            Console.WriteLine($"오류: {error}");
+            Console.WriteLine($"error: {error}");
         Console.WriteLine(errors.Count == 0
-            ? $"검사 통과: {date} ({lang.KoreanName}) · 기사 {titles.Stories?.Count ?? 0}개, 중간 페이지 {items.Count}개, 경고 {warnings.Count}개"
-            : $"검사 실패: {date} ({lang.KoreanName}) · 오류 {errors.Count}개, 경고 {warnings.Count}개");
+            ? $"Validation passed: {date} ({lang.EnglishName}) · stories {titles.Stories?.Count ?? 0}, story pages {items.Count}, warnings {warnings.Count}"
+            : $"Validation failed: {date} ({lang.EnglishName}) · errors {errors.Count}, warnings {warnings.Count}");
         return errors.Count == 0 ? 0 : 1;
     }
 
@@ -298,14 +298,14 @@ public static class Cli
         var outPath = Option(args, "--out");
         if (url is null || outPath is null)
         {
-            Console.Error.WriteLine("http(s) 주소와 글을 저장할 파일을 주세요. 예: read-page https://example.com/post --out .build/read-page/49949235.txt");
+            Console.Error.WriteLine("Give an http(s) URL and a file to save the text to. Example: read-page https://example.com/post --out .build/read-page/49949235.txt");
             return 2;
         }
 
         await using var slot = await TakeBrowserSlotAsync(TimeSpan.FromMinutes(10));
         if (slot is null)
         {
-            Console.Error.WriteLine($"브라우저로 열지 못함: {url} (다른 호출이 브라우저 {BrowserSlots}개를 10분 넘게 쓰고 있습니다)");
+            Console.Error.WriteLine($"Couldn't open in a browser: {url} (other calls have been using all {BrowserSlots} browsers for over 10 minutes)");
             return 1;
         }
         await using var browser = new BrowserFetcher();
@@ -317,14 +317,14 @@ public static class Cli
         outPath = Path.GetFullPath(outPath, PaperOptions.RepositoryRoot() ?? Directory.GetCurrentDirectory());
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, page.Text);
-        Console.WriteLine($"주소: {page.Url}{(page.Status is { } status ? $" (HTTP {status})" : "")}");
-        Console.WriteLine($"제목: {page.Title}");
-        Console.WriteLine($"본문: {page.Text.Length:N0}자{(page.Truncated ? $" ({PageTextLimit:N0}자에서 잘림)" : "")} → {outPath}");
+        Console.WriteLine($"URL: {page.Url}{(page.Status is { } status ? $" (HTTP {status})" : "")}");
+        Console.WriteLine($"Title: {page.Title}");
+        Console.WriteLine($"Text: {page.Text.Length:N0} characters{(page.Truncated ? $" (truncated at {PageTextLimit:N0} characters)" : "")} → {outPath}");
         if (page.Clicked < clicks.Count)
-            Console.WriteLine($"경고: {page.Clicked + 1}번째 --click '{clicks[page.Clicked]}'을(를) 누르지 못해 그 앞 화면을 저장했습니다.");
+            Console.WriteLine($"warning: couldn't press --click #{page.Clicked + 1} '{clicks[page.Clicked]}', so the screen before it was saved.");
         if (page.Controls.Count > 0)
         {
-            Console.WriteLine("누를 수 있는 것:");
+            Console.WriteLine("Controls:");
             foreach (var control in page.Controls)
                 Console.WriteLine($"- {control}");
         }
@@ -365,7 +365,7 @@ public static class Cli
 
         static Lang? Unknown(string code)
         {
-            Console.Error.WriteLine($"--lang은 {string.Join(", ", Lang.All.Select(l => l.Code))} 가운데 하나여야 합니다: {code}");
+            Console.Error.WriteLine($"--lang must be one of {string.Join(", ", Lang.All.Select(l => l.Code))}: {code}");
             return null;
         }
     }

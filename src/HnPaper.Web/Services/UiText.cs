@@ -12,7 +12,7 @@ public sealed record UiText
     public required string Shortcuts { get; init; }
     public required string Sections { get; init; }
     // 상단 메뉴는 로고와 아이콘 사이 한 줄(1001px 화면에서 약 490px), 휴대폰에서는 뒤의 네 개가 343px에 들어가야 한다.
-    // 일본어는 섹션 제목(Popular, MostCommented, PastEditions)을 그대로 쓰면 넘쳐서 메뉴에만 짧은 말을 쓴다.
+    // 섹션 제목(Popular, MostCommented, PastEditions)을 그대로 쓰면 넘치는 언어가 있어 메뉴에 쓸 짧은 말을 따로 둔다.
     public required string NavTop { get; init; }
     public required string NavPopular { get; init; }
     public required string NavComments { get; init; }
@@ -99,7 +99,9 @@ public sealed record UiText
     public required string NextPage { get; init; }
     public required string SearchAllHn { get; init; }
 
-    public required string EditionCount { get; init; }
+    public required string MonthFormat { get; init; }
+    public required string MonthEditions { get; init; }
+    public required string MonthPages { get; init; }
     public required string NotTranslatedBadge { get; init; }
     public required string Error { get; init; }
     public required string ErrorMessage { get; init; }
@@ -138,7 +140,7 @@ public sealed record UiText
 
         DateFormat = "yyyy년 M월 d일 dddd",
         HourFormat = "tt h시",
-        AsOf = "{0} · {1} 기준",
+        AsOf = "{0} {1} 기준",
         ShortDateEdition = "M월 d일 호",
         MinutesAgo = "{0}분 전",
         HoursAgo = "{0}시간 전",
@@ -183,8 +185,8 @@ public sealed record UiText
         Collapse = "접기",
         ViewOnHn = "Hacker News에서 보기 ↗",
         StoryNav = "기사 이동",
-        PrevStory = "← 이전 기사 · {0}",
-        NextStory = "다음 기사 · {0} →",
+        PrevStory = "이전 기사",
+        NextStory = "다음 기사",
         ToFrontPage = "1면으로",
         OtherStoriesInEdition = "이 호의 다른 기사",
 
@@ -205,115 +207,13 @@ public sealed record UiText
         NextPage = "다음 →",
         SearchAllHn = "Hacker News 전체에서 ‘{0}’ 찾기 ↗",
 
-        EditionCount = "{0}개 호",
+        MonthFormat = "yyyy년 M월",
+        MonthEditions = "{0} 지난 호",
+        MonthPages = "달별 지난 호",
         NotTranslatedBadge = "번역 전",
         Error = "오류",
         ErrorMessage = "페이지를 표시하는 중 오류가 났습니다.",
         BackToFrontPage = "1면으로 돌아가기",
-    };
-
-    public static readonly UiText Ja = new()
-    {
-        SiteDescription = "前日のHacker Newsトップページ上位30件を、毎朝日本語で届ける新聞スタイルのページ",
-        OgImageAlt = "Hacker Newspaper — 前日のHacker Newsトップページ上位30件を毎朝日本語で",
-        Language = "言語",
-        QuoteOpen = "「",
-        QuoteClose = "」",
-        ListSeparator = "、",
-
-        Shortcuts = "ショートカット",
-        Sections = "セクション",
-        NavTop = "トップ",
-        NavPopular = "人気",
-        NavComments = "コメント多数",
-        NavRanking = "ランキング",
-        NavPastEditions = "過去の号",
-        Popular = "人気のニュース",
-        MostCommented = "コメントの多いニュース",
-        PastEditions = "バックナンバー",
-        SearchStories = "記事を検索",
-        OpenHackerNews = "Hacker Newsを開く",
-        About = "毎朝、前日のHacker News（news.ycombinator.com）トップページに載った上位30件のタイトルを日本語に訳し、短く要約しています。ポイントとコメント数は収集時点のものです。",
-        Copyright = "各記事の著作権は原著作者に帰属します。",
-        SourceCode = "ソースコード GitHub ↗",
-        VisitorsTitle = "ユニーク訪問者数（韓国時間）。週間は今日を含む直近7日間",
-        Visitors = "訪問者",
-        Today = "今日",
-        ThisWeek = "週間",
-
-        DateFormat = "yyyy年M月d日 dddd",
-        HourFormat = "tt h時",
-        AsOf = "{0} · {1}時点",
-        ShortDateEdition = "M月d日号",
-        MinutesAgo = "{0}分前",
-        HoursAgo = "{0}時間前",
-        DaysAgo = "{0}日前",
-        Edition = "{0}号",
-        Rank = "{0}位",
-        Comments = "コメント {0}",
-        Discuss = "議論する",
-
-        NoEditions = "まだ発行された号がありません。",
-        EditionNotTranslated = "この号はまだ翻訳されていません。原題のまま表示しています。",
-        OtherStories = "その他のニュース",
-        FrontPageRanking = "トップページ全ランキング",
-        ToTop = "ページ上部へ",
-        EditionNav = "号の移動",
-        PrevEdition = "← {0}号",
-        NextEdition = "{0}号 →",
-        AllEditions = "バックナンバー一覧",
-
-        Breadcrumb = "現在位置",
-        ReadOriginal = "原文を読む",
-        ReadOriginalOnHn = "Hacker Newsで原文を読む",
-        ViewHnPost = "Hacker Newsの投稿を見る",
-        Summary = "要約",
-        Body = "本文",
-        StoryNotTranslated = "まだ翻訳されていません。原文の紹介をそのまま表示しています。",
-        SeeOriginalSite = "内容は原文サイトでご確認ください。",
-        Footnotes = "脚注",
-        Footnote = "脚注 {0}",
-        CloseFootnote = "脚注を閉じる",
-        OriginalLink = "原文リンク",
-        CommentCount = "コメント {0}件",
-        ViewHnComments = "Hacker Newsのコメントを見る",
-        CommentsShown = "{0}件を表示",
-        NoComments = "まだコメントはありません。",
-        CommentsNotCollected = "コメントはまだ収集されていません。",
-        CommentsNotTranslated = "コメントはまだ翻訳されていないため、原文のまま表示しています。",
-        DeletedComment = "削除されたコメントです。",
-        MoreComments = "[他{0}件]",
-        Expand = "展開する",
-        Collapse = "折りたたむ",
-        ViewOnHn = "Hacker Newsで見る ↗",
-        StoryNav = "記事の移動",
-        PrevStory = "← 前の記事 · {0}",
-        NextStory = "次の記事 · {0} →",
-        ToFrontPage = "1面へ",
-        OtherStoriesInEdition = "この号のほかの記事",
-
-        Search = "検索",
-        SearchPlaceholder = "記事のタイトルや内容で検索",
-        SearchQuery = "検索語",
-        SearchResults = "検索結果",
-        ResultCount = "{0}件",
-        Sort = "並べ替え",
-        ByRelevance = "関連度順",
-        ByDate = "新着順",
-        CorrectedBefore = "",
-        CorrectedMiddle = "の代わりに",
-        CorrectedAfter = "で検索した結果です。",
-        NoResults = "「{0}」に一致する記事はありません。別の言葉や英語の原題で検索してみてください。",
-        ResultPages = "検索結果のページ",
-        PrevPage = "← 前へ",
-        NextPage = "次へ →",
-        SearchAllHn = "Hacker News全体で「{0}」を検索 ↗",
-
-        EditionCount = "全{0}号",
-        NotTranslatedBadge = "未翻訳",
-        Error = "エラー",
-        ErrorMessage = "ページの表示中にエラーが発生しました。",
-        BackToFrontPage = "1面に戻る",
     };
 
     public static readonly UiText Zh = new()
@@ -347,7 +247,7 @@ public sealed record UiText
 
         DateFormat = "yyyy年M月d日 dddd",
         HourFormat = "tt h点",
-        AsOf = "{0} · 截至{1}",
+        AsOf = "{0} 截至{1}",
         ShortDateEdition = "M月d日刊",
         MinutesAgo = "{0} 分钟前",
         HoursAgo = "{0} 小时前",
@@ -391,8 +291,8 @@ public sealed record UiText
         Collapse = "收起",
         ViewOnHn = "在 Hacker News 查看 ↗",
         StoryNav = "文章导航",
-        PrevStory = "← 上一篇 · {0}",
-        NextStory = "下一篇 · {0} →",
+        PrevStory = "上一篇",
+        NextStory = "下一篇",
         ToFrontPage = "返回头版",
         OtherStoriesInEdition = "本期其他文章",
 
@@ -413,7 +313,9 @@ public sealed record UiText
         NextPage = "下一页 →",
         SearchAllHn = "在整个 Hacker News 中搜索“{0}” ↗",
 
-        EditionCount = "共 {0} 期",
+        MonthFormat = "yyyy年M月",
+        MonthEditions = "{0}往期",
+        MonthPages = "按月浏览往期",
         NotTranslatedBadge = "未翻译",
         Error = "错误",
         ErrorMessage = "显示页面时出错了。",

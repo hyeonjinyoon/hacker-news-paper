@@ -6,13 +6,13 @@
     var lang = HttpContext.Language();
     var t = lang.Text;
     ViewData["Preload"] = e?.Hero is { HasImage: false } heroStory ? Gradients.UrlFor(heroStory) : null;
-    ViewData["Title"] = e is null ? "Hacker Newspaper" : $"Hacker Newspaper · {e.Date}";
+    ViewData["Title"] = e is null ? "Hacker Newspaper" : $"Hacker Newspaper - {e.Date}";
     ViewData["DateLabel"] = e?.DateLabel;
     ViewData["Canonical"] = Model.CanonicalPath;
     ViewData["Alternates"] = Model.Alternates;
     ViewData["Robots"] = !lang.IsDefault && e is { Translated: false } ? "noindex" : null;
+    Func<string, DateOnly> day = date => DateOnly.ParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 }
-@* 기사는 분류하지 않고 HN 순위대로 고정된 자리에 놓는다(EditionBuilder.Plan). *@
 
 @if (e is null)
 {
@@ -27,12 +27,25 @@
 else
 {
 <main>
+@if (!Model.IsLatest)
+{
+  <nav class="issue-nav" aria-label="@t.EditionNav">
+    @if (Model.PrevDate is { } prev)
+    {
+      <a class="prev" href="@lang.Path(Model.PathFor(prev))" rel="prev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>@day(prev).ToString(t.ShortDateEdition, lang.Culture)</span></a>
+    }
+    <time datetime="@e.Date">@day(e.Date).ToString(t.DateFormat, lang.Culture)</time>
+    @if (Model.NextDate is { } next)
+    {
+      <a class="next" href="@lang.Path(Model.PathFor(next))" rel="next"><span>@day(next).ToString(t.ShortDateEdition, lang.Culture)</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
+    }
+  </nav>
+}
 @if (!e.Translated)
 {
   <p class="notice">@t.EditionNotTranslated</p>
 }
 
-@* 1위 톱 · 2–3위 보조 · 4–5위 오른쪽 사진 *@
 <section class="top" id="top">
   <div class="lead">
     @if (e.Hero is { } hero)
@@ -85,7 +98,6 @@ else
   </aside>
 </section>
 
-@* 6위 사진 · 7–12위 헤드라인 · 13–18위 목록 *@
 @if (e.Photo is not null || e.Headlines.Count > 0)
 {
 <section class="band band-3">
@@ -122,7 +134,6 @@ else
 </section>
 }
 
-@* 19–22위 사진 칸 · 23–26위 글 목록 · 27–30위 사진 칸 | 많이 본 뉴스 · 댓글 많은 뉴스 *@
 <section class="band split">
   <div class="main">
     @if (e.GridA.Count > 0)
@@ -164,10 +175,9 @@ else
     <div class="box" id="popular">
       <div class="sec-head"><h2>@t.Popular</h2></div>
       <ol class="ranking">
-        @* 1면에서는 왼쪽 기사 칸과 높이를 맞추려고 상위 5개만 보인다. 기사 페이지 오른쪽 칸은 10개. *@
         @foreach (var (s, i) in e.ByPoints.Take(5).Select((s, i) => (s, i + 1)))
         {
-          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">▲ @s.Raw.Points · @string.Format(t.Comments, s.Raw.Comments)</p></div></li>
+          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts"><span>▲ @s.Raw.Points</span><span>@string.Format(t.Comments, s.Raw.Comments)</span></p></div></li>
         }
       </ol>
     </div>
@@ -176,7 +186,7 @@ else
       <ol class="ranking">
         @foreach (var (s, i) in e.ByComments.Select((s, i) => (s, i + 1)))
         {
-          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts">@string.Format(t.Comments, s.Raw.Comments) · ▲ @s.Raw.Points</p></div></li>
+          <li class="linkbox"><span class="n">@i</span><div><h3><a href="@s.Href">@s.Title</a></h3><p class="pts"><span>@string.Format(t.Comments, s.Raw.Comments)</span><span>▲ @s.Raw.Points</span></p></div></li>
         }
       </ol>
     </div>
@@ -244,12 +254,12 @@ else
   <nav class="edition-nav" aria-label="@t.EditionNav">
     @if (Model.PrevDate is { } prev)
     {
-      <a href="@lang.Path("/" + prev)">@string.Format(t.PrevEdition, prev)</a>
+      <a href="@lang.Path(Model.PathFor(prev))">@string.Format(t.PrevEdition, prev)</a>
     }
     <a href="@lang.Path("/editions")">@t.AllEditions</a>
     @if (Model.NextDate is { } next)
     {
-      <a href="@lang.Path("/" + next)">@string.Format(t.NextEdition, next)</a>
+      <a href="@lang.Path(Model.PathFor(next))">@string.Format(t.NextEdition, next)</a>
     }
     <a class="to-top" href="#">@t.ToTop ↑</a>
   </nav>

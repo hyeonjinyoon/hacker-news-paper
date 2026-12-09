@@ -7,10 +7,6 @@ using SkiaSharp;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>
-/// 기사 페이지를 공유할 때 보이는 이미지(og:image, 1200×630 JPEG).
-/// key는 그림에 들어가는 내용으로 만들므로, 제목이 번역되거나 대표 이미지가 바뀌면 key와 주소가 함께 바뀐다.
-/// </summary>
 public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients)
 {
     /// <summary>그리는 규칙을 바꾸면 올린다. key에 들어가므로 저장해 둔 옛 이미지 대신 새로 그린다.</summary>
@@ -26,7 +22,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     private static readonly SKColor Line = SKColor.Parse("#e5e5e5");
     private static readonly SKColor Placeholder = SKColor.Parse("#f4f4f4");
 
-    // 지면 글꼴 Pretendard(SIL OFL, Fonts/LICENSE.txt)를 함께 배포한다. 파일이 없으면 시스템 글꼴로 그린다.
     private static readonly SKTypeface ExtraBold = LoadFont("Pretendard-ExtraBold.otf", SKFontStyleWeight.ExtraBold);
     private static readonly SKTypeface Bold = LoadFont("Pretendard-Bold.otf", SKFontStyleWeight.Bold);
     private static readonly SKTypeface SemiBold = LoadFont("Pretendard-SemiBold.otf", SKFontStyleWeight.SemiBold);
@@ -34,14 +29,12 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     // (直·骨·今 등) 지면 언어에 맞는 글꼴을 고른다.
     private static readonly ConcurrentDictionary<(SKTypeface, string, int), SKTypeface> Fallbacks = new();
 
-    // 제목은 들어가는 가장 큰 크기로 쓴다.
     private static readonly int[] TitleSizes = [64, 60, 56, 52, 48, 44, 40];
     private const float TitleLineHeight = 1.32f;
     private static readonly System.Buffers.SearchValues<char> WordBreaks = System.Buffers.SearchValues.Create("·/-–—");
     private static readonly System.Buffers.SearchValues<char> NoLineStart = System.Buffers.SearchValues.Create("、。，．！？：；）」』】》〉”’…ーぁぃぅぇぉっゃゅょァィゥェォッャュョ");
     private static readonly System.Buffers.SearchValues<char> LineEndForbidden = System.Buffers.SearchValues.Create("（「『【《〈“‘");
 
-    /// <summary>지금 내용으로 그린 이미지를 가리키는 key. 기사 페이지가 og:image 주소의 ?v=로 쓴다.</summary>
     public string Key(StoryView story)
     {
         var image = ImagePath(story);
@@ -51,7 +44,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..KeyLength];
     }
 
-    /// <summary>key에 맞는 이미지 파일. 없으면 그려서 저장하고, 같은 기사의 옛 이미지는 지운다.</summary>
     public string GetOrCreate(StoryView story, string key)
     {
         var path = options.OgPath(story.Lang, story.Date, story.Raw.Id, key);
@@ -67,7 +59,7 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         File.WriteAllBytes(temp, bytes);
         File.Move(temp, path, overwrite: true);
 
-        // 한국어 이름({id}-og-{key}.jpg)의 와일드카드에 다른 언어 이미지({id}-og-ja-{key}.jpg)도 걸리므로, 이름 길이로 이 언어 것만 고른다.
+        // 한국어 이름({id}-og-{key}.jpg)의 와일드카드에 다른 언어 이미지({id}-og-zh-{key}.jpg)도 걸리므로, 이름 길이로 이 언어 것만 고른다.
         var prefix = PaperOptions.OgFilePrefix(story.Lang, story.Raw.Id);
         foreach (var old in Directory.EnumerateFiles(dir, $"{prefix}*.jpg"))
         {
@@ -77,7 +69,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return path;
     }
 
-    // 압축해 둔 대표 이미지가 있으면 그것을, 없으면(원문에 이미지가 없거나 압축하지 못한 형식) 1면과 같은 그라데이션 패널을 쓴다.
     private string? ImagePath(StoryView story)
     {
         var thumb = options.ThumbPath(story.Date, story.Raw.Id);
@@ -92,7 +83,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.White);
 
-        // 마스트헤드: 왼쪽에 로고, 오른쪽에 호 날짜와 순위. 아래에 굵은 괘선.
         var text = story.Lang.Text;
         var lang = story.Lang;
         Draw(canvas, "Hacker Newspaper", left, masthead, new TextStyle(ExtraBold, 46, Fg, lang, -0.045f));
@@ -105,7 +95,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         Draw(canvas, date, right - rankWidth - 12 - Measure(date, dateStyle), masthead, dateStyle);
         Fill(canvas, SKRect.Create(left, 124, right - left, 5), Fg);
 
-        // 오른쪽: 16:9 대표 이미지와 그 아래 출처, 포인트·댓글 수
         var image = SKRect.Create(right - 432, top, 432, 243);
         DrawCover(canvas, imagePath, image);
         var siteStyle = new TextStyle(Bold, 25, Fg, lang, -0.01f);
@@ -118,10 +107,8 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         if (meta.Count > 0)
             Draw(canvas, string.Join("   ", meta), image.Left, image.Bottom + 86, new TextStyle(SemiBold, 23, Muted, lang));
 
-        // 칸 사이 세로줄
         Fill(canvas, SKRect.Create(image.Left - 24, top, 1, bottom - top), Line);
 
-        // 왼쪽: 제목. 글자 윗선을 이미지 윗선에 맞춘다.
         var column = image.Left - 48 - left;
         var (lines, style) = FitTitle(story.Title, lang, column, bottom - top);
         var baseline = top + style.Size * 0.8f;
@@ -131,7 +118,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
             baseline += style.Size * TitleLineHeight;
         }
 
-        // 제목이 짧아 자리가 남으면 1면의 리드처럼 한 줄 요약을 두 줄 이상 넣을 수 있을 때만 그 아래에 쓴다.
         if (story.Summary is { } summary)
         {
             var summaryStyle = new TextStyle(SemiBold, 27, Sub, lang, -0.02f);
@@ -160,7 +146,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return data.ToArray();
     }
 
-    /// <summary>제목이 칸에 들어가는 가장 큰 크기와 줄. 가장 작은 크기로도 넘치면 들어가는 줄까지 쓰고 말줄임표를 붙인다.</summary>
     private static (List<string> Lines, TextStyle Style) FitTitle(string title, Lang lang, float width, float height)
     {
         foreach (var size in TitleSizes)
@@ -178,11 +163,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return (kept, smallest);
     }
 
-    /// <summary>
-    /// 지면처럼 띄어쓰기에서만 줄을 바꾼다(word-break: keep-all). 한 줄보다 긴 낱말("키보드·트랙패드·마우스를")은
-    /// 가운뎃점·빗금·붙임표 뒤에서 자르고, 그런 자리가 없을 때만 글자 단위로 자른다.
-    /// 일본어·중국어는 띄어 쓰지 않으므로 한자·가나 사이 어디서나 줄을 바꾼다(지면의 word-break: normal).
-    /// </summary>
     private static List<string> Wrap(string text, TextStyle style, float width)
     {
         var lines = new List<string>();
@@ -270,7 +250,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return lines;
     }
 
-    /// <summary>폭을 넘으면 뒤를 잘라 말줄임표를 붙인다.</summary>
     private static string Ellipsize(string text, TextStyle style, float width)
     {
         if (Measure(text, style) <= width)
@@ -280,7 +259,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
         return body[..cut].TrimEnd() + "…";
     }
 
-    /// <summary>폭 안에 들어가는 앞부분의 길이(글자 경계). 적어도 한 글자는 넣는다.</summary>
     private static int FittingLength(string text, TextStyle style, float width)
     {
         var length = 0;
@@ -298,10 +276,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
 
     private static float Measure(string text, TextStyle style) => Draw(null, text, 0, 0, style);
 
-    /// <summary>
-    /// 한 줄을 그리고 폭을 돌려준다(canvas가 null이면 재기만 한다). 지면의 letter-spacing처럼 글자 사이를
-    /// Tracking(em)만큼 좁히려고 한 글자씩 놓는다. Pretendard에 없는 글자는 시스템 글꼴로 그린다.
-    /// </summary>
     private static float Draw(SKCanvas? canvas, string text, float x, float y, TextStyle style)
     {
         using var paint = new SKPaint { Color = style.Color, IsAntialias = true };
@@ -334,7 +308,6 @@ public sealed class OgImageMaker(PaperOptions options, GradientLibrary gradients
     private static SKFont NewFont(SKTypeface typeface, float size) =>
         new(typeface, size) { Subpixel = true, Edging = SKFontEdging.Antialias };
 
-    /// <summary>이미지를 칸에 꽉 차게 가운데를 잘라 그린다. 읽지 못하면 옅은 바탕만 남는다.</summary>
     private static void DrawCover(SKCanvas canvas, string? path, SKRect box)
     {
         Fill(canvas, box, Placeholder);

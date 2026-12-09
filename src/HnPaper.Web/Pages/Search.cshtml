@@ -5,11 +5,9 @@
     var r = Model.Results;
     var lang = HttpContext.Language();
     var t = lang.Text;
-    ViewData["Title"] = q.Length == 0 ? $"{t.Search} · Hacker Newspaper" : $"{q} - {t.Search} · Hacker Newspaper";
+    ViewData["Title"] = q.Length == 0 ? $"{t.Search} - Hacker Newspaper" : $"{q} - {t.Search} - Hacker Newspaper";
     ViewData["NavBase"] = lang.Path("/");
-    // 검색 결과 페이지는 검색엔진 색인에 넣지 않는다. 기사 페이지는 sitemap.xml로 따로 알린다.
     ViewData["Robots"] = "noindex";
-    // 쪽 번호는 지금 쪽 앞뒤로 최대 10개만 보인다.
     var last = Math.Min(r.PageCount, Math.Max(r.Page + 5, 10));
     var first = Math.Max(1, last - 9);
 }
@@ -37,7 +35,6 @@
       }
     </div>
 
-    @* 오타로 보고 고친 낱말: ‘쿠버네테스’ 대신 ‘쿠버네티스’ *@
     @if (r.Terms.Where(t => t.Similar is { Count: > 0 }).ToList() is { Count: > 0 } corrected)
     {
       <p class="search-note">
@@ -61,7 +58,7 @@
           <li class="linkbox">
             <partial name="_Thumb" model="s" />
             <div>
-              <p class="edition">@string.Format(t.Edition, s.Date) · @string.Format(t.Rank, s.Raw.Rank)</p>
+              <p class="edition"><span>@string.Format(t.Edition, s.Date)</span><span>@string.Format(t.Rank, s.Raw.Rank)</span></p>
               <h3><a href="@s.Href">@SearchIndex.Mark(hit.Title, r.Terms)</a></h3>
               @if (hit.Original != hit.Title)
               {

@@ -4,7 +4,6 @@ using HnPaper.Web.Models;
 
 namespace HnPaper.Web.Services;
 
-/// <summary>data/ 폴더의 호를 읽어 화면용으로 합친다. 파일이 바뀌면 다음 요청에서 다시 읽는다.</summary>
 public sealed class EditionStore(PaperOptions options, GradientLibrary gradients, ILogger<EditionStore> logger)
 {
     private sealed record CacheEntry(DateTime RawStamp, DateTime TitlesStamp, (DateTime Stamp, int Count) Bodies, (DateTime Stamp, int Count) Thumbs, EditionView View);
@@ -13,7 +12,6 @@ public sealed class EditionStore(PaperOptions options, GradientLibrary gradients
     private readonly ConcurrentDictionary<(Lang Lang, string Date), CacheEntry> _cache = new();
     private readonly ConcurrentDictionary<(Lang Lang, string Date, long Id), ItemCacheEntry> _items = new();
 
-    /// <summary>중간 페이지용 기사 본문과 댓글. 수집본·번역본이 없으면 있는 것만으로 채운다.</summary>
     public ItemView LoadItem(EditionView edition, StoryView story)
     {
         var lang = edition.Lang;
@@ -67,6 +65,9 @@ public sealed class EditionStore(PaperOptions options, GradientLibrary gradients
             .OrderByDescending(e => e.Date, StringComparer.Ordinal)
             .ToList();
     }
+
+    public static IReadOnlyList<string> Months(IEnumerable<EditionInfo> editions) =>
+        editions.Select(e => e.Date[..7]).Distinct().OrderByDescending(m => m, StringComparer.Ordinal).ToList();
 
     public bool HasTranslations(Lang lang) => lang.IsDefault || List(lang).Any(e => e.Translated);
 

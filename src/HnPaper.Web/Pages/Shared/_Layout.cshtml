@@ -6,7 +6,7 @@
     var t = lang.Text;
     var visits = Analytics.VisitorCounts();
     var home = lang.Path("/");
-    // 1면이 아닌 페이지에서는 섹션 앵커가 1면으로 돌아가야 한다.
+    var repoLink = "/go/github?from=" + Uri.EscapeDataString(lang.Path(Context.Request.Path.Value ?? "/"));
     var navBase = ViewData["NavBase"] as string ?? "";
     var title = ViewData["Title"] as string ?? "Hacker Newspaper";
     var description = t.SiteDescription;
@@ -17,10 +17,7 @@
             ? Url.Content(storyImage)
             : FileVersion.AddFileVersionToPath(Context.Request.PathBase, Url.Content(lang.IsDefault ? "~/og.png" : $"~/og-{lang.Code}.png")));
     var ogTitle = ViewData["OgTitle"] as string ?? title;
-    // 기사 페이지는 요약 첫 문단을 검색 결과 설명과 공유 설명으로 함께 쓴다. 없으면 사이트 소개를 쓴다.
     var pageDescription = ViewData["OgDescription"] as string ?? description;
-    // 검색엔진에 알리는 대표 주소. 가장 최근 호의 /{date}는 1면(/)과, /{date}/ 같은 변형은 원래 주소와 내용이 같아
-    // 지정하지 않으면 구글 서치 콘솔에 "사용자가 선택한 표준이 없는 중복 페이지"로 잡힌다.
     // 같은 경로의 다른 언어 페이지(Alternates)를 묶는 hreflang은 sitemap.xml(Sitemap.cs)의 xhtml:link와 같은 짝이어야 한다.
     var canonicalPath = ViewData["Canonical"] as string;
     var canonical = canonicalPath is null ? null : siteUrl + lang.Path(canonicalPath);
@@ -49,6 +46,7 @@
 {
 <link rel="alternate" hreflang="x-default" href="@(siteUrl + canonicalPath)">
 }
+<link rel="alternate" type="application/rss+xml" title="Hacker Newspaper" href="@lang.Path("/feed.xml")">
 <meta property="og:type" content="@(ViewData["OgType"] ?? "website")">
 <meta property="og:site_name" content="Hacker Newspaper">
 <meta property="og:locale" content="@lang.OgLocale">
@@ -77,14 +75,12 @@
 }
 else
 {
-    var pretendardCss = $"https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable{(lang == Lang.Ja ? "-jp" : "")}-dynamic-subset.min.css";
+    var pretendardCss = "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css";
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" crossorigin href="@pretendardCss" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" crossorigin href="@pretendardCss"></noscript>
 }
-@* 버전을 붙여 아이콘을 바꾸면 브라우저가 캐시한 옛 아이콘 대신 새 아이콘을 받게 한다. *@
 <link rel="icon" href="~/favicon.svg" type="image/svg+xml" asp-append-version="true">
-@* 아이폰 홈 화면에 추가할 때 쓰는 큰 아이콘(scripts/app-icon.html로 만든다)과 아이콘 아래 이름 *@
 <link rel="apple-touch-icon" href="~/apple-touch-icon.png" asp-append-version="true">
 <meta name="apple-mobile-web-app-title" content="HN paper">
 <link rel="stylesheet" href="~/css/paper.css" asp-append-version="true">
@@ -98,7 +94,7 @@ else
   <div class="util">
     <nav aria-label="@t.Shortcuts">
       <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News</a>
-      <a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">GitHub</a>
+      <a href="@repoLink" target="_blank" rel="noopener nofollow">GitHub</a>
     </nav>
   </div>
   <div class="masthead">
@@ -130,8 +126,11 @@ else
   <p>@t.Copyright</p>
   @* details는 p 안에 둘 수 없어 줄을 div로 묶는다. *@
   <div class="foot-row">
-    <p class="repo-link"><a href="https://github.com/hyeonjinyoon/hacker-news-paper" target="_blank" rel="noopener">@t.SourceCode</a><span class="visits" title="@t.VisitorsTitle"><span>@t.Visitors</span><span>@t.Today @visits.Today.ToString("N0")</span><span>@t.ThisWeek @visits.Week.ToString("N0")</span></span></p>
-    <partial name="_Lang" />
+    <p class="repo-link"><a href="@repoLink" target="_blank" rel="noopener nofollow">@t.SourceCode</a><span class="visits" title="@t.VisitorsTitle"><span>@t.Visitors</span><span>@t.Today @visits.Today.ToString("N0")</span><span>@t.ThisWeek @visits.Week.ToString("N0")</span></span></p>
+    <div class="foot-end">
+      <a href="@lang.Path("/feed.xml")">RSS</a>
+      <partial name="_Lang" />
+    </div>
   </div>
 </footer>
 </div>
@@ -171,22 +170,29 @@ const app = initializeApp({
   appId: "1:592772772226:web:985ff216f45d2bc36fdf9b",
   measurementId: "G-H78N6628VK",
 });
-// 쿠키·IndexedDB를 막은 브라우저에서는 애널리틱스가 동작하지 않으므로 지원될 때만 켠다. page_view는 페이지마다 자동으로 기록된다.
 isSupported().then(ok => ok && getAnalytics(app));
 </script>
 <script>
 (() => {
-  const send = data => navigator.sendBeacon?.('/b', new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const send = data => {
+    const body = JSON.stringify(data);
+    try {
+      if (navigator.sendBeacon && navigator.sendBeacon('/b', body)) return;
+    } catch (e) {}
+    try {
+      fetch('/b', { method: 'POST', body, keepalive: true }).catch(() => {});
+    } catch (e) {}
+  };
   const path = location.pathname;
   send({ t: 'view', path, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, wd: navigator.webdriver === true, ref: document.referrer.slice(0, 500) });
   const onLink = e => {
     if (e.type === 'auxclick' && e.button !== 1) return;
-    const a = e.target.closest?.('a[href]');
+    const a = e.target.closest ? e.target.closest('a[href]') : null;
     if (!a) return;
     const url = new URL(a.href, location.href);
     if (!/^https?:$/.test(url.protocol) || url.host === location.host) return;
     const kind = a.closest('.unfurl') ? 'original' : url.hostname === 'news.ycombinator.com' ? 'hn' : 'external';
-    send({ t: 'click', path, kind, host: url.hostname });
+    send({ t: 'click', path, kind, host: url.hostname, url: url.href.slice(0, 300) });
   };
   document.addEventListener('click', onLink, true);
   // 가운데 버튼(새 탭 열기)은 click이 생기지 않고 auxclick만 생긴다.

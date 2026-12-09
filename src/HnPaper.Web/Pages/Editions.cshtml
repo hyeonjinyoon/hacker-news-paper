@@ -1,30 +1,81 @@
-@page "/editions"
+@page "/editions/{month:regex(^\d{{4}}-\d{{2}}$)?}"
 @model EditionsModel
 @{
     var lang = HttpContext.Language();
     var t = lang.Text;
-    ViewData["Title"] = $"{t.PastEditions} · Hacker Newspaper";
+    var months = Model.Months;
+    var month = Model.Month;
+    string MonthName(string m) => EditionsModel.FirstDay(m).ToString(t.MonthFormat, lang.Culture);
+    ViewData["Title"] = month is null
+        ? $"{t.PastEditions} - Hacker Newspaper"
+        : $"{string.Format(t.MonthEditions, MonthName(month))} - Hacker Newspaper";
     ViewData["NavBase"] = lang.Path("/");
-    ViewData["Canonical"] = "/editions";
+    ViewData["Canonical"] = Model.CanonicalPath;
     ViewData["Alternates"] = Model.Alternates;
+    var current = month is null ? 0 : months.ToList().IndexOf(month);
+    var first = Math.Clamp(current - 2, 0, Math.Max(0, months.Count - 5));
+    var last = Math.Min(months.Count, first + 5) - 1;
+    var newer = current > 0 ? months[current - 1] : null;
+    var older = current + 1 < months.Count ? months[current + 1] : null;
+
+    void Pager()
+    {
+        <nav class="pager months" aria-label="@t.MonthPages">
+          @if (newer is not null)
+          {
+            <a class="step" href="@lang.Path(Model.PathFor(newer))" aria-label="@MonthName(newer)">‹</a>
+          }
+          else
+          {
+            <span class="step" aria-hidden="true">‹</span>
+          }
+          @for (var i = first; i <= last; i++)
+          {
+            var label = months[i][2..4] + "/" + months[i][5..];
+            if (i == current)
+            {
+              <strong aria-current="page">@label</strong>
+            }
+            else
+            {
+              <a href="@lang.Path(Model.PathFor(months[i]))" aria-label="@MonthName(months[i])">@label</a>
+            }
+          }
+          @if (older is not null)
+          {
+            <a class="step" href="@lang.Path(Model.PathFor(older))" aria-label="@MonthName(older)">›</a>
+          }
+          else
+          {
+            <span class="step" aria-hidden="true">›</span>
+          }
+        </nav>
+    }
 }
 <main class="band archive">
-  <div class="sec-head"><h2>@t.PastEditions</h2><span class="meta">@string.Format(t.EditionCount, Model.Items.Count)</span></div>
-  @if (Model.Items.Count == 0)
+  @if (month is null)
   {
     <p class="meta">@t.NoEditions</p>
   }
-  <ol>
-    @foreach (var (info, headline) in Model.Items)
+  else
+  {
+    Pager();
+    <ol>
+      @foreach (var (info, headline) in Model.Items)
+      {
+        <li class="linkbox">
+          <a class="date" href="@lang.Path("/" + info.Date)">@info.Date</a>
+          <span class="headline">@(headline ?? "—")</span>
+          @if (!info.Translated)
+          {
+            <span class="badge">@t.NotTranslatedBadge</span>
+          }
+        </li>
+      }
+    </ol>
+    if (Model.Items.Count > 20)
     {
-      <li class="linkbox">
-        <a class="date" href="@lang.Path("/" + info.Date)">@info.Date</a>
-        <span class="headline">@(headline ?? "—")</span>
-        @if (!info.Translated)
-        {
-          <span class="badge">@t.NotTranslatedBadge</span>
-        }
-      </li>
+      Pager();
     }
-  </ol>
+  }
 </main>

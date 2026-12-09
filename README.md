@@ -1,8 +1,8 @@
 # Hacker News(paper)
 
-English · [简体中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+English · [简体中文](README.zh.md) · [한국어](README.ko.md)
 
-A site that translates the previous day's top 30 Hacker News stories into Chinese, Japanese and Korean every morning and shows them like the front page of a newspaper.<br>
+A site that translates the previous day's top 30 Hacker News stories into Chinese and Korean every morning and shows them like the front page of a newspaper.<br>
 Built with ASP.NET.
 
 - Site: https://news.uvucorp.com
@@ -34,7 +34,7 @@ Running `/hn-paper-update` in Claude Code updates the stories.
 // Build the edition for the latest date
 /hn-paper-update
 
-// Rebuild a specific edition (also used to add Japanese and Chinese to a past edition that only has Korean)
+// Rebuild a specific edition
 /hn-paper-update 2026-10-04
 
 // Rebuild a specific page
