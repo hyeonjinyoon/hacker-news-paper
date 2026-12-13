@@ -19,7 +19,8 @@ public sealed class StoryView
     /// <summary>기사를 누르면 가는 중간 페이지. 원문 링크는 그 페이지에 있다.</summary>
     public string Href => Lang.Path($"/{Date}/{Raw.Id}");
     public string SourceUrl => Raw.Url;
-    public string HnUrl => $"https://news.ycombinator.com/item?id={Raw.Id}";
+    public string HnUrl => HnItemUrl(Raw.Id);
+    public static string HnItemUrl(long id) => $"https://news.ycombinator.com/item?id={id}";
     public bool IsSelfPost => Raw.Url == HnUrl;
     /// <summary>대표 이미지. WebP로 압축해 둔 파일(원본 크기)이 있으면 /thumbs/, 없으면 원본 og 이미지 주소.</summary>
     public string? ImageUrl { get; init; }
@@ -84,6 +85,7 @@ public sealed class EditionView
         All.Where(s => s.Raw.Comments > 0).OrderByDescending(s => s.Raw.Comments).Take(5);
 
     public string Href => Lang.Path($"/{Date}");
+    public string? FrontUrl => Day is null ? null : $"https://news.ycombinator.com/front?day={Day}";
 
     public string DateLabel
     {

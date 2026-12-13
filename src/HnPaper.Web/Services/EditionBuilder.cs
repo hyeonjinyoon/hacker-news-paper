@@ -5,6 +5,9 @@ namespace HnPaper.Web.Services;
 
 public static class EditionBuilder
 {
+    private static bool IsWebUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
+
     public static EditionView Build(Lang lang, RawEdition raw, TranslatedEdition? translated, IReadOnlyDictionary<long, string>? bodies = null,
         IReadOnlySet<long>? compressed = null, IReadOnlySet<long>? icons = null)
     {
@@ -18,12 +21,14 @@ public static class EditionBuilder
             .OrderBy(s => s.Rank)
             .Select(r =>
             {
+                if (!IsWebUrl(r.Url))
+                    r = r with { Url = StoryView.HnItemUrl(r.Id) };
                 titles.TryGetValue(r.Id, out var k);
                 string? body = null;
                 bodies?.TryGetValue(r.Id, out body);
                 var intro = MarkdownRenderer.IntroParagraphs(body, 2);
                 var local = compressed?.Contains(r.Id) == true;
-                var image = icons?.Contains(r.Id) == true ? null : r.Image;
+                var image = icons?.Contains(r.Id) == true || !IsWebUrl(r.Image) ? null : r.Image;
                 return new StoryView
                 {
                     Lang = lang,

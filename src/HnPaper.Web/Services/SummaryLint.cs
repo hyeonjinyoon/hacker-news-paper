@@ -43,7 +43,7 @@ public static partial class SummaryLint
             else if (doc.IntroLength > rules.MaxIntro)
                 errors.Add($"{label}: intro paragraph is {doc.IntroLength} characters (max {rules.MaxIntro}, about 2 sentences).");
             RequireSection(doc, label, rules.WhyHeading, 1, 3, errors);
-            RequireSection(doc, label, rules.PointsHeading, 3, 5, errors);
+            RequireSection(doc, label, rules.PointsHeading, 3, 6, errors);
             // 각주까지 세면 긴 기사에서 에이전트가 필요한 각주를 뺀다(2026-12-04호 1위: 본문 1,190자에 각주 4개를 달자 1,785자).
             var length = FootnoteRef().Replace(FootnoteLine().Replace(body, ""), "").TrimEnd().Length;
             if (length > rules.MaxSummary)

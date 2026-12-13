@@ -13,12 +13,15 @@ public static class Feed
 {
     private static readonly XNamespace Content = "http://purl.org/rss/1.0/modules/content/";
     private static readonly XNamespace Atom = "http://www.w3.org/2005/Atom";
+    private static readonly XNamespace Media = "http://search.yahoo.com/mrss/";
 
     private const int Editions = 2;
 
     private static readonly TimeSpan Settle = TimeSpan.FromMinutes(30);
 
-    public static string Build(string siteUrl, Lang lang, EditionStore store, DateTime utcNow)
+    private const string FromFeed = "?utm_source=rss";
+
+    public static string Build(string siteUrl, Lang lang, EditionStore store, OgImageMaker og, DateTime utcNow)
     {
         var editions = store.List(lang)
             .Where(e => e.Translated)
@@ -30,13 +33,13 @@ public static class Feed
 
         var channel = new XElement("channel",
             new XElement("title", "Hacker Newspaper"),
-            new XElement("link", siteUrl + lang.Path("/")),
+            new XElement("link", siteUrl + lang.Path("/") + FromFeed),
             new XElement("description", lang.Text.SiteDescription),
             new XElement("language", lang.Culture.Name),
             new XElement(Atom + "link",
                 new XAttribute("href", siteUrl + lang.Path("/feed.xml")), new XAttribute("rel", "self"), new XAttribute("type", "application/rss+xml")),
             editions.Count == 0 ? null : new XElement("lastBuildDate", Rfc1123(editions.Max(e => e.ChangedAt))),
-            editions.SelectMany(e => e.All.Select(story => Item(siteUrl, e, story))));
+            editions.SelectMany(e => e.All.Select(story => Item(siteUrl, e, story, og))));
 
         var doc = new XDocument(
             new XDeclaration("1.0", "utf-8", null),
@@ -44,32 +47,35 @@ public static class Feed
                 new XAttribute("version", "2.0"),
                 new XAttribute(XNamespace.Xmlns + "content", Content),
                 new XAttribute(XNamespace.Xmlns + "atom", Atom),
+                new XAttribute(XNamespace.Xmlns + "media", Media),
                 channel));
         return doc.Declaration + "\n" + doc;
     }
 
-    private static XElement Item(string siteUrl, EditionView edition, StoryView story)
+    private static XElement Item(string siteUrl, EditionView edition, StoryView story, OgImageMaker og)
     {
-        var link = siteUrl + story.Href;
+        var permalink = siteUrl + story.Href;
+        var link = permalink + FromFeed;
+        var image = $"{permalink}/og.jpg?v={og.Key(story)}";
         return new XElement("item",
             new XElement("title", Clean(story.Title)),
             new XElement("link", link),
-            new XElement("guid", new XAttribute("isPermaLink", "true"), link),
+            new XElement("guid", new XAttribute("isPermaLink", "true"), permalink),
             new XElement("pubDate", Rfc1123(edition.CollectedAt.UtcDateTime.AddSeconds(-story.Raw.Rank))),
             new XElement("comments", link + "#comments"),
             story.Summary is { } summary ? new XElement("description", Clean(WebUtility.HtmlEncode(summary))) : null,
-            new XElement(Content + "encoded", Clean(Html(siteUrl, story, link))));
+            new XElement(Content + "encoded", Clean(Html(story, link))),
+            new XElement(Media + "content",
+                new XAttribute("url", image), new XAttribute("medium", "image"), new XAttribute("type", "image/jpeg"),
+                new XAttribute("width", OgImageMaker.Width), new XAttribute("height", OgImageMaker.Height)),
+            new XElement(Media + "thumbnail",
+                new XAttribute("url", image), new XAttribute("width", OgImageMaker.Width), new XAttribute("height", OgImageMaker.Height)));
     }
 
-    private static string Html(string siteUrl, StoryView story, string link)
+    private static string Html(StoryView story, string link)
     {
         var t = story.Lang.Text;
         var html = new StringBuilder();
-        if (story.HasImage
-            && Uri.TryCreate(new Uri(siteUrl + "/"), story.ImageUrl, out var image)
-            && image.Scheme is "http" or "https")
-            html.Append($"<p><img src=\"{WebUtility.HtmlEncode(image.AbsoluteUri)}\" alt=\"\"></p>\n");
-
         var body = MarkdownRenderer.RenderBody(story.Body);
         html.Append(Text(body.Text));
         if (body.Notes is not null)

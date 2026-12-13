@@ -32,6 +32,9 @@ public static class MarkdownRenderer
     public static IHtmlContent Render(string? markdown) =>
         string.IsNullOrWhiteSpace(markdown) ? HtmlString.Empty : ToHtml(Parse(markdown, Pipeline), Pipeline);
 
+    public static int CommentEmphasisCount(string? markdown) =>
+        string.IsNullOrWhiteSpace(markdown) ? 0 : Markdown.Parse(markdown, Pipeline).Descendants<EmphasisInline>().Count();
+
     public static BodyHtml RenderBody(string? markdown)
     {
         if (string.IsNullOrWhiteSpace(markdown))

@@ -151,8 +151,14 @@ public static partial class LangRouting
         if (Lang.Find(request.Cookies[CookieName]) is { } chosen)
             return chosen;
         var device = FromAcceptLanguage(request.Headers.AcceptLanguage.ToString());
-        return device is not null && store.HasTranslations(device) ? device : null;
+        if (device is not null && store.HasTranslations(device))
+            return device;
+        return IsAbroad(request) && store.HasTranslations(Lang.Zh) ? Lang.Zh : null;
     }
+
+    private static bool IsAbroad(HttpRequest request) =>
+        SiteAnalytics.Country(request) is not ("unknown" or "KR" or "XX" or "T1")
+        && SiteAnalytics.IsPerson(request.Headers.UserAgent.ToString());
 
     internal static Lang? FromAcceptLanguage(string header)
     {

@@ -4,7 +4,7 @@
 @{
     var lang = Context.Language();
     var t = lang.Text;
-    var visits = Analytics.VisitorCounts();
+    var visits = Analytics.VisitorCounts(lang.Zone);
     var home = lang.Path("/");
     var repoLink = "/go/github?from=" + Uri.EscapeDataString(lang.Path(Context.Request.Path.Value ?? "/"));
     var navBase = ViewData["NavBase"] as string ?? "";
@@ -92,21 +92,21 @@ else
 <div class="wrap">
 <header class="@(ViewData["CompactHeader"] is true ? "compact" : null)">
   <div class="util">
-    <nav aria-label="@t.Shortcuts">
+    <nav aria-label="@t.Shortcuts" data-ui="util">
       <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News</a>
       <a href="@repoLink" target="_blank" rel="noopener nofollow">GitHub</a>
     </nav>
   </div>
   <div class="masthead">
-    <a class="logo" href="@home">Hacker Newspaper</a>
-    <nav class="gnb" aria-label="@t.Sections">
+    <a class="logo" href="@home" data-ui="logo">Hacker Newspaper</a>
+    <nav class="gnb" aria-label="@t.Sections" data-ui="gnb">
       <a href="@(navBase)#top">@t.NavTop</a>
       <a href="@(navBase)#popular">@t.NavPopular</a>
       <a href="@(navBase)#comments">@t.NavComments</a>
       <a href="@(navBase)#rank">@t.NavRanking</a>
       <a href="@lang.Path("/editions")">@t.NavPastEditions</a>
     </nav>
-    <div class="tools">
+    <div class="tools" data-ui="tools">
       <a href="@lang.Path("/search")" aria-label="@t.SearchStories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></a>
       <a href="https://news.ycombinator.com/" target="_blank" rel="noopener" aria-label="@t.OpenHackerNews"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
     </div>
@@ -115,14 +115,15 @@ else
 
 @RenderBody()
 
-<footer>
+<footer data-ui="footer">
   <a class="logo" href="@home">Hacker Newspaper</a>
   @if (ViewData["DateLabel"] is string dateLabel)
   {
     <p class="edition-date">@dateLabel</p>
   }
   @await RenderSectionAsync("FooterNav", required: false)
-  <p>@t.About</p>
+  @{ var about = t.About.Split("{0}"); }
+  <p>@about[0]@if (ViewData["DateHref"] is string dateHref){<a href="@dateHref" target="_blank" rel="noopener" title="@string.Format(t.HnFrontTitle, ViewData["DateDay"])">@t.AboutDay</a>}else{@t.AboutDay}@about[1]</p>
   <p>@t.Copyright</p>
   @* details는 p 안에 둘 수 없어 줄을 div로 묶는다. *@
   <div class="foot-row">
@@ -185,18 +186,46 @@ isSupported().then(ok => ok && getAnalytics(app));
   };
   const path = location.pathname;
   send({ t: 'view', path, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: navigator.language, wd: navigator.webdriver === true, ref: document.referrer.slice(0, 500) });
-  const onLink = e => {
-    if (e.type === 'auxclick' && e.button !== 1) return;
-    const a = e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a) return;
-    const url = new URL(a.href, location.href);
-    if (!/^https?:$/.test(url.protocol) || url.host === location.host) return;
-    const kind = a.closest('.unfurl') ? 'original' : url.hostname === 'news.ycombinator.com' ? 'hn' : 'external';
-    send({ t: 'click', path, kind, host: url.hostname, url: url.href.slice(0, 300) });
+  const partOf = (e, el) => {
+    if (el.tagName === 'BUTTON') return 'button';
+    if (el.tagName === 'SUMMARY') return 'menu';
+    const box = el.closest('.linkbox');
+    if (!box) return 'link';
+    if (el.closest('.meta')) return 'comments';
+    if (e.detail === 0) return 'title';
+    const hit = node => {
+      if (!node) return false;
+      const r = node.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    };
+    return hit(el.closest('h1, h3')) ? 'title' : hit(box.querySelector('.thumb')) ? 'thumb' : 'box';
   };
-  document.addEventListener('click', onLink, true);
+  const onClick = e => {
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    const el = e.target.closest ? e.target.closest('a[href], button, summary') : null;
+    if (!el || (e.type === 'auxclick' && el.tagName !== 'A')) return;
+    const holder = el.closest('[data-ui]');
+    const slot = holder ? holder.dataset.ui : undefined;
+    const part = slot ? partOf(e, el) : undefined;
+    if (el.tagName === 'A') {
+      const url = new URL(el.href, location.href);
+      if (!/^https?:$/.test(url.protocol)) return;
+      if (url.host !== location.host) {
+        const kind = el.closest('.unfurl') ? 'original' : url.hostname === 'news.ycombinator.com' ? 'hn' : 'external';
+        send({ t: 'click', path, kind, host: url.hostname, url: url.href.slice(0, 300), slot, part });
+        return;
+      }
+      const href = el.getAttribute('href');
+      if (slot) send({ t: 'ui', path, slot, part, to: href.startsWith('#') ? href : url.pathname + url.hash });
+      return;
+    }
+    if (!slot) return;
+    if (el.tagName === 'BUTTON') send({ t: 'ui', path, slot, part, to: el.name + ':' + el.value });
+    else if (el.closest('details.lang') && !el.parentElement.open) send({ t: 'ui', path, slot, part, to: 'lang' });
+  };
+  document.addEventListener('click', onClick, true);
   // 가운데 버튼(새 탭 열기)은 click이 생기지 않고 auxclick만 생긴다.
-  document.addEventListener('auxclick', onLink, true);
+  document.addEventListener('auxclick', onClick, true);
   // 30초는 스크롤 없이 한 화면을 읽는 시간도 넣으려고 둔 값이고, SiteAnalytics.cs의 hnpaper.active.time 설명과 Grafana 패널 설명이 이 값을 적고 있다.
   const idle = 30000;
   let active = 0, last = document.visibilityState === 'visible' ? performance.now() : null;

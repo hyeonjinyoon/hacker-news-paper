@@ -121,6 +121,8 @@ public static partial class EditionValidator
         var translated = new HashSet<long>();
         var english = new List<long>();
         var paragraphs = new List<string>();
+        var emphasis = new List<string>();
+        var straightQuotes = new List<long>();
         foreach (var comment in file.Comments ?? [])
         {
             if (!expected.Contains(comment.Id))
@@ -136,6 +138,13 @@ public static partial class EditionValidator
                 if (sources.TryGetValue(comment.Id, out var source)
                     && Paragraphs(source).Count is var want && TranslatedParagraphCount(comment.Text, script) is var got && want != got)
                     paragraphs.Add($"{comment.Id} {want}→{got}");
+                if (sources.TryGetValue(comment.Id, out var original)
+                    && MarkdownRenderer.CommentEmphasisCount(original) is var wantEmphasis
+                    && MarkdownRenderer.CommentEmphasisCount(comment.Text) is var gotEmphasis
+                    && gotEmphasis + TitleMarks().Count(comment.Text) < wantEmphasis)
+                    emphasis.Add($"{comment.Id} {wantEmphasis}→{gotEmphasis}");
+                if (lang == Lang.Zh && HasStraightQuote(comment.Text, script))
+                    straightQuotes.Add(comment.Id);
             }
         }
         var missing = expected.Where(id => !translated.Contains(id)).ToList();
@@ -145,7 +154,20 @@ public static partial class EditionValidator
             warnings.Add($"{label}: comments with a paragraph left in English: {english.Count} ({string.Join(", ", english)}). Translate quotes (>) and text inside quotation marks too.");
         if (paragraphs.Count > 0)
             warnings.Add($"{label}: comments whose paragraph count differs from the original: {paragraphs.Count} (original→translation: {string.Join(", ", paragraphs)}). Break paragraphs where the original does.");
+        if (emphasis.Count > 0)
+            warnings.Add($"{label}: comments with less emphasis than the original: {emphasis.Count} (original→translation: {string.Join(", ", emphasis)}). Next to Hangul or Han characters `_x_` shows its underscores instead of emphasis: write `*x*`, with punctuation outside the asterisks.");
+        if (straightQuotes.Count > 0)
+            warnings.Add($"{label}: comments with straight quotes (\") in Chinese text: {straightQuotes.Count} ({string.Join(", ", straightQuotes)}). Use full-width “ ”.");
     }
+
+    private static bool HasStraightQuote(string text, Regex script) =>
+        Paragraphs(text).Select(p => CodeLike().Replace(QuoteNoise().Replace(p, ""), "")).Any(p => p.Contains('"') && script.IsMatch(p));
+
+    [GeneratedRegex(@"《[^》\n]+》|『[^』\n]+』|「[^」\n]+」|〈[^〉\n]+〉")]
+    private static partial Regex TitleMarks();
+
+    [GeneratedRegex(@"\w[\w.]*\([^()\n]*\)|<[^<>\n]*>")]
+    private static partial Regex CodeLike();
 
     private static bool HasEnglishParagraph(string text, Regex script)
     {

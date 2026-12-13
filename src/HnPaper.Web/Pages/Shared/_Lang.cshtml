@@ -2,7 +2,7 @@
     var lang = Context.Language();
     var to = ViewData["LangPath"] as string ?? Context.Request.Path + Context.Request.QueryString;
 }
-<details class="lang">
+<details class="lang" data-ui="lang">
   <summary aria-label="@lang.Text.Language: @lang.Name" title="@lang.Text.Language">@lang.Label</summary>
   <form method="post" action="/lang">
     <input type="hidden" name="to" value="@to">

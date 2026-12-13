@@ -1,4 +1,5 @@
 using HnPaper.Web.Models;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HnPaper.Web.Services;
 
@@ -6,8 +7,7 @@ public static class Cli
 {
     private const int StoryCount = 30;
     private const int DefaultComments = 30;
-    // hn-paper-article.md가 "truncated at 30,000 characters"와 함께 이 숫자를 적어 두었다. 바꾸면 그쪽도 고친다.
-    private const int PageTextLimit = 30_000;
+    private const int PageTextLimit = 120_000;
     private const int BrowserSlots = 6;
 
     public static async Task<int> RunAsync(string[] args)
@@ -23,6 +23,7 @@ public static class Cli
             "reuse" => Reuse(options, args),
             "merge-comments" => MergeComments(options, args),
             "read-page" => await ReadPageAsync(args),
+            "og" => OgImages(options, args),
             _ => Validate(options, args),
         };
     }
@@ -216,6 +217,45 @@ public static class Cli
         }
     }
 
+    private static int OgImages(PaperOptions options, string[] args)
+    {
+        var date = args.Length > 1 ? args[1] : null;
+        if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
+        {
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: og 2026-10-04");
+            return 2;
+        }
+        if (PaperOptions.RepositoryRoot() is not { } root)
+        {
+            Console.Error.WriteLine("Couldn't find the repository root, which holds the gradient panels (src/HnPaper.Web/wwwroot).");
+            return 2;
+        }
+
+        var gradients = new GradientLibrary(Path.Combine(root, "src", "HnPaper.Web", "wwwroot"));
+        var store = new EditionStore(options, gradients, NullLogger<EditionStore>.Instance);
+        var og = new OgImageMaker(options, gradients);
+        foreach (var lang in Lang.All)
+        {
+            if (!store.IsTranslated(lang, date) || store.Load(lang, date) is not { } edition)
+            {
+                Console.WriteLine($"Share images: {date} ({lang.EnglishName}) · skipped, no title translation");
+                continue;
+            }
+
+            var made = 0;
+            foreach (var story in edition.All)
+            {
+                var key = og.Key(story);
+                if (File.Exists(options.OgPath(lang, date, story.Raw.Id, key)))
+                    continue;
+                og.GetOrCreate(story, key);
+                made++;
+            }
+            Console.WriteLine($"Share images: {date} ({lang.EnglishName}) · made {made}, already up to date {edition.All.Count - made}");
+        }
+        return 0;
+    }
+
     private static int Validate(PaperOptions options, string[] args)
     {
         if (LangOption(args) is not { } lang)
@@ -264,6 +304,7 @@ public static class Cli
         var (errors, warnings) = part is null ? EditionValidator.Validate(lang, raw, titles) : ([], []);
 
         var items = raw.Stories.Where(s => !s.Excluded && (onlyIds.Count == 0 || onlyIds.Contains(s.Id))).ToList();
+        var bodyLengths = new List<string>();
         foreach (var story in items)
         {
             var rawItemPath = options.RawItemPath(date, story.Id);
@@ -275,6 +316,11 @@ public static class Cli
                 var commentsPath = options.CommentsPath(lang, date, story.Id);
                 var comments = File.Exists(commentsPath) ? PaperJson.Read<TranslatedComments>(commentsPath) : null;
                 EditionValidator.ValidateItem(lang, story, rawItem, body, comments, errors, warnings, part);
+                if (part == "body" && onlyIds.Count > 0 && body?.Body is { } text)
+                {
+                    var prose = string.Join('\n', text.Split('\n').Where(line => !line.StartsWith("[^", StringComparison.Ordinal)));
+                    bodyLengths.Add($"Body {story.Id}: {prose.EnumerateRunes().Count()} chars (footnote lines not counted)");
+                }
             }
             catch (System.Text.Json.JsonException e)
             {
@@ -286,6 +332,8 @@ public static class Cli
             Console.WriteLine($"warning: {warning}");
         foreach (var error in errors)
             Console.WriteLine($"error: {error}");
+        foreach (var length in bodyLengths)
+            Console.WriteLine(length);
         Console.WriteLine(errors.Count == 0
             ? $"Validation passed: {date} ({lang.EnglishName}) · stories {titles.Stories?.Count ?? 0}, story pages {items.Count}, warnings {warnings.Count}"
             : $"Validation failed: {date} ({lang.EnglishName}) · errors {errors.Count}, warnings {warnings.Count}");

@@ -23,7 +23,9 @@ public sealed record UiText
     public required string PastEditions { get; init; }
     public required string SearchStories { get; init; }
     public required string OpenHackerNews { get; init; }
+    public required string HnFrontTitle { get; init; }
     public required string About { get; init; }
+    public required string AboutDay { get; init; }
     public required string Copyright { get; init; }
     public required string SourceCode { get; init; }
     public required string VisitorsTitle { get; init; }
@@ -130,9 +132,11 @@ public sealed record UiText
         PastEditions = "지난 호",
         SearchStories = "기사 검색",
         OpenHackerNews = "Hacker News 열기",
-        About = "매일 아침 전날 Hacker News(news.ycombinator.com) 1면에 오른 상위 30개 글의 제목을 한국어로 옮기고 짧게 요약합니다. 포인트와 댓글 수는 수집 시점의 값입니다.",
+        HnFrontTitle = "Hacker News {0} (UTC) 1면 보기",
+        About = "매일 아침 {0} Hacker News(news.ycombinator.com) 1면에 오른 상위 30개 글의 제목을 한국어로 옮기고 짧게 요약합니다. 포인트와 댓글 수는 수집 시점의 값입니다.",
+        AboutDay = "전날",
         Copyright = "각 글의 저작권은 원 출처에 있습니다.",
-        SourceCode = "소스코드 GitHub ↗",
+        SourceCode = "소스코드 GitHub",
         VisitorsTitle = "순 방문자 수(한국 시간). 주간은 오늘을 포함한 최근 7일",
         Visitors = "방문자",
         Today = "오늘",
@@ -183,7 +187,7 @@ public sealed record UiText
         MoreComments = "[{0}개 더]",
         Expand = "펼치기",
         Collapse = "접기",
-        ViewOnHn = "Hacker News에서 보기 ↗",
+        ViewOnHn = "Hacker News에서 보기",
         StoryNav = "기사 이동",
         PrevStory = "이전 기사",
         NextStory = "다음 기사",
@@ -237,10 +241,12 @@ public sealed record UiText
         PastEditions = "往期",
         SearchStories = "搜索文章",
         OpenHackerNews = "打开 Hacker News",
-        About = "每天早晨，我们把前一天登上 Hacker News（news.ycombinator.com）首页的前 30 篇文章的标题译成中文，并附上简短摘要。分数和评论数为采集时的数值。",
+        HnFrontTitle = "查看 Hacker News {0}（UTC）首页",
+        About = "每天早晨，我们把{0}登上 Hacker News（news.ycombinator.com）首页的前 30 篇文章的标题译成中文，并附上简短摘要。分数和评论数为采集时的数值。",
+        AboutDay = "前一天",
         Copyright = "各篇文章的版权归原出处所有。",
-        SourceCode = "源代码 GitHub ↗",
-        VisitorsTitle = "独立访客数（韩国时间）。本周为包含今天在内的最近 7 天",
+        SourceCode = "源代码 GitHub",
+        VisitorsTitle = "独立访客数（北京时间）。本周为包含今天在内的最近 7 天",
         Visitors = "访客",
         Today = "今日",
         ThisWeek = "本周",
@@ -289,7 +295,7 @@ public sealed record UiText
         MoreComments = "[另有 {0} 条]",
         Expand = "展开",
         Collapse = "收起",
-        ViewOnHn = "在 Hacker News 查看 ↗",
+        ViewOnHn = "在 Hacker News 查看",
         StoryNav = "文章导航",
         PrevStory = "上一篇",
         NextStory = "下一篇",

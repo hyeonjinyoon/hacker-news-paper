@@ -2,7 +2,7 @@
 name: hn-paper-update
 description: Builds today's edition of Hacker News Paper. Collects the top 30 stories of the HN front page from two days ago (UTC, front?day=) with up to 30 comments each, translates the titles into natural Korean and Chinese straight from the English originals, then launches subagents to build each story page. The summary is written once in Chinese from the source article, translated into Korean and then reviewed against the Chinese (Opus 5.5); the comments are translated from English into both languages at the same time (Opus 5.5). Saves under data/ko/ and data/zh/, then validates. The front page has no summary of its own and shows the first paragraph of each story page. Runs every day at 6 a.m. from a Claude desktop app routine. Also use it for requests such as "기사 업데이트", "오늘 호 만들어줘", "해커뉴스 페이퍼 갱신".
 argument-hint: "[yyyy-MM-dd] [story id ...]: a date alone fills in that edition's missing translations (nothing is collected); with ids, only those stories' pages are rebuilt"
-allowed-tools: Bash(dotnet run --project src/HnPaper.Web -- collect:*), Bash(dotnet run --project src/HnPaper.Web -- collect-items:*), Bash(dotnet run --project src/HnPaper.Web -- collect-thumbs:*), Bash(dotnet run --project src/HnPaper.Web -- reuse:*), Bash(dotnet run --project src/HnPaper.Web -- merge-comments:*), Bash(dotnet run --project src/HnPaper.Web -- validate:*), Bash(dotnet run --project src/HnPaper.Web -- read-page:*), Read, Glob, Edit(data/ko/**), Edit(data/zh/**), WebFetch, Agent
+allowed-tools: Bash(dotnet run --project src/HnPaper.Web -- collect:*), Bash(dotnet run --project src/HnPaper.Web -- collect-items:*), Bash(dotnet run --project src/HnPaper.Web -- collect-thumbs:*), Bash(dotnet run --project src/HnPaper.Web -- reuse:*), Bash(dotnet run --project src/HnPaper.Web -- merge-comments:*), Bash(dotnet run --project src/HnPaper.Web -- validate:*), Bash(dotnet run --project src/HnPaper.Web -- read-page:*), Bash(dotnet run --project src/HnPaper.Web -- og:*), Read, Glob, Edit(data/ko/**), Edit(data/zh/**), WebFetch, Agent
 ---
 
 # Hacker News Paper update
@@ -24,7 +24,7 @@ The Japanese edition was closed on 2026-12-09. `--lang ja` is refused, the site 
 
 A step marked "for each language" covers both rows.
 
-Titles and comments are translated straight from English in both languages. Bodies work differently: the Chinese body is written first, from the source article, and the Korean body is a translation of that Chinese body, checked by a reviewer once it is written. So `zh` cannot be dropped. To pause Korean, delete its row from the table (the site shows an edition that has no translation in a language in the original English).
+Titles and comments are translated straight from English in both languages. Bodies work differently: the Chinese body is written first, from the source article, and the Korean body is a translation of that Chinese body, checked by a reviewer once it is written. The translator and the reviewer look up the English (the source text the writer saved as `.build/read-page/{id}.txt`, and the raw file) to choose the Korean wording, but what the body says comes from the Chinese. So `zh` cannot be dropped. To pause Korean, delete its row from the table (the site shows an edition that has no translation in a language in the original English).
 
 ## Files
 
@@ -34,9 +34,10 @@ Titles and comments are translated straight from English in both languages. Bodi
 | `data/raw/{date}/{id}.json` | collector (`collect`, `collect-items`) | The story's HN post text and comments (in HN thread order, replies included, at most 30, at most 2 replies under any one comment). Up to 20 more top-level comments that didn't make that cut go in `otherThreads`. Those are never shown or translated and are read only to write the body's "HN reaction" section |
 | `data/img/{date}/{id}-v6.webp`, `{id}-800-v6.webp` | collector (`collect`, `collect-thumbs`) | The source's og image compressed to WebP. The full-size file is for the front-page top story and the story page. The file cropped to the center 16:9 and scaled to 800px wide, at a slightly lower quality, is for front-page thumbnails. A logo with a transparent background is placed on a backdrop at 16:9. The site serves these itself instead of the source server |
 | `data/{lang}/{date}.json` | `reuse` (stories already translated), this skill (main session, new stories) | Title translations |
-| `data/zh/{date}/{id}.json` | `reuse` (stories already written), `hn-paper-article` subagent (new stories, one per story, reads the source article and writes Chinese) | Story page body: bold one-line summary, why it matters, key points, HN reaction |
+| `data/zh/{date}/{id}.json` | `reuse` (stories already written), `hn-paper-article` subagent (Opus 5.5, xhigh, new stories, one per story, reads the source article and writes Chinese) | Story page body: bold one-line summary, why it matters, key points, HN reaction |
 | `data/ko/{date}/{id}.json` | `reuse` (stories already translated), `hn-paper-article-translate` subagent (new stories, one per story, translates the Chinese body), then `hn-paper-article-review` subagent (one per translated body, corrects the sentences that differ from the Chinese or read unnaturally). Both run on Opus 5.5, xhigh | The same body in Korean (합니다체) |
-| `data/{lang}/{date}/{id}.comments.json` | `reuse` (comments already translated), `hn-paper-comments` subagent (Opus 5.5, high, one per story and language, translates only the new comments from English and merges them with `merge-comments`) | Story page comment translations |
+| `data/{lang}/{date}/{id}.comments.json` | `reuse` (comments already translated), `hn-paper-comments` subagent (Opus 5.5, medium, one per story and language, translates only the new comments from English and merges them with `merge-comments`) | Story page comment translations |
+| `data/img/{date}/{id}-og-{key}.jpg`, `{id}-og-zh-{key}.jpg` | `og` | The story page's share image (og:image, also the RSS thumbnail): a 1200×630 card with the masthead, the title, the first paragraph of the body and the lead image or gradient panel. The key is a hash of everything drawn, so a changed title or body gets a new file and the old one is deleted. The site draws any missing one on first request |
 
 This skill writes only under `data/ko/` and `data/zh/`. It never changes `data/raw`. The raw data is the authority for facts: ranks, numbers, URLs, comment order, authors.
 
@@ -52,9 +53,9 @@ What you do depends on the arguments.
 
 | Arguments | What to do |
 |---|---|
-| none | Collect a new edition and do steps 1–6 |
-| date | Collect nothing and do steps 2–6. Leave existing translations alone. For each language, make only the missing titles and the story pages that are missing or fail validation. This is also how Chinese is added to a past edition that has only Korean |
-| date + story ids | Rebuild only those stories' pages (step 4) |
+| none | Collect a new edition and do steps 1–7 |
+| date | Collect nothing and do steps 2–7. Leave existing translations alone. For each language, make only the missing titles and the story pages that are missing or fail validation. This is also how Chinese is added to a past edition that has only Korean |
+| date + story ids | Rebuild only those stories' pages (step 4), then do steps 5–7 for them |
 
 1. **Collect**: only when there are no arguments. This makes the front page list, the per-story comments and the WebP lead images in one go.
    ```
@@ -81,14 +82,15 @@ What you do depends on the arguments.
       dotnet run --project src/HnPaper.Web -- validate {date} --part comments
       ```
       Add `--lang zh` for Chinese (four runs in all). If story ids were given as arguments, put them after the date so only those stories are checked. Every `error:` line names its story as `#{rank} (id {id})`. A body `reuse` carried over normally passes and is not rewritten (if a rule change makes it fail, only that story is redone). For comments, only the newly posted ones are left untranslated, and `hn-paper-comments` translates just those.
-   2. Launch. Use the Agent tool with the agent's name as `subagent_type`. Put many Agent calls in one message so they run in parallel. **There is no batch size and no cap**: launch everything that is ready at once.
-      - **First message, all together**:
+   2. Launch. Use the Agent tool with the agent's name as `subagent_type`. Put many Agent calls in one message so they run in parallel. **There is no batch size and no cap**: apart from the first message below, launch everything that is ready at once.
+      - **Ready from the start**:
         - `hn-paper-article` for every story whose `zh` body failed. It reads the source article and writes the Chinese body.
         - `hn-paper-comments` for every story and language whose comments failed, both languages at the same time. Comments are translated from English and don't wait for any body.
         - `hn-paper-article-translate` for every story whose `ko` body failed while that story's `zh` body already passed.
+      - **First message, one of each kind; second message, all the rest**: in the first message launch only one agent of each kind above that has work (at most three Agent calls; `hn-paper-comments` counts once, whatever the language). Right after it, without waiting for any report, launch all the rest of that work in the second message. Agents of one kind share a system prompt of 9,000–16,000 tokens, and the prompt cache serves it only to an agent that starts after another of its kind has begun.
       - **Then, story by story**: as soon as a story's `hn-paper-article` reports its Chinese body done, launch `hn-paper-article-translate` for that story if its `ko` body failed. Don't wait for the comment agents or for other stories. When several reports arrive together, send all their translators in one message.
       - **Then, body by body**: as soon as a `hn-paper-article-translate` reports its translation done, launch `hn-paper-article-review` for that same story. Don't wait for other stories. Review every body translated in this run and only those: a body `reuse` carried over is left as it is.
-      - Each body agent handles exactly one language. In the 2026-12-06 edition one agent wrote all three languages at once, and the Korean body's "why it matters" section shrank compared with the same edition written in Korean alone (stories with 3 items: 19 → 10).
+      - Each body agent handles exactly one language. An agent that writes several languages at once shortens the later ones.
       - The session's concurrent-subagent cap (20 by default) is raised by `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in `.claude/settings.json`. If an Agent call is still rejected with `Concurrent subagent limit reached`, nothing failed: the cap in this session is lower than the work. Keep the rejected calls and send them again as running agents finish. This does not count as a retry.
       - Give `hn-paper-article`: date, id, rank, original title, the Chinese title (from step 3), URL, site, source description (`description`), type. Copy them as they are from the raw file and the translation file. Don't pass the Korean title.
       - Give `hn-paper-article-translate`: date, id, original title, the Korean title (from step 3), URL.
@@ -103,9 +105,14 @@ What you do depends on the arguments.
    ```
    If only some stories were rebuilt from id arguments, check just those with `validate {date} {id ...}` (plus `--lang`).
    If there is even one `error:`, fix it and validate again, until the output says `Validation passed`. Fix `warning:` lines where you can. They may stay, with one exception: a title style warning (`plain style (반말)`, `end a title with a period`, `use a comma instead of the middle dot (·)`) must be fixed unless it is a false positive caused by a title that ends in a proper noun.
-6. **Report**, in Korean and briefly: the date, the number of stories, the top story's title, and per language the reused titles, bodies and comments (from the `reuse` output), the story pages newly made, the bodies reviewed with the number of sentences the review changed, and the comments newly translated. Also list the stories whose Chinese body a reviewer flagged (`zh suspect` in its report), the stories read by pressing through an interactive page (`source read (played)`), the stories read with WebFetch because the browser couldn't open them, the stories read through a gift link, the stories written from other sources with the sources used (`source read (other source: …)`), the stories whose source could not be read, and the warnings that remain. Commit only when the user asks.
+6. **Share images**: once step 5 has passed, draw the share images for every language in one run, so link previews and RSS readers don't wait for the site to draw them.
+   ```
+   dotnet run --project src/HnPaper.Web -- og {date}
+   ```
+   Run it for the whole date even when only some stories were rebuilt: images that are already up to date are skipped. A language with no title file yet is skipped. Don't run it before validation passes: the image carries the title and the first paragraph of the body, so a later fix makes a new image and the one drawn earlier is wasted.
+7. **Report**, in Korean and briefly: the date, the number of stories, the top story's title, and per language the reused titles, bodies and comments (from the `reuse` output), the story pages newly made, the bodies reviewed with the number of sentences the review changed, the comments newly translated, and the share images made (from the `og` output). Also list the stories whose Chinese body a translator or a reviewer flagged (`zh suspect` in its report), the stories read by pressing through an interactive page (`source read (played)`), the stories read with WebFetch because the browser couldn't open them, the stories read through a gift link, the stories written from other sources with the sources used (`source read (other source: …)`), the stories whose source could not be read, and the warnings that remain. Commit only when the user asks.
 
-Each story has at most 30 comments, and only the first 2 replies under any one comment are included. Comment translation belongs to `hn-paper-comments`, which runs on Opus 5.5 (high reasoning), one agent per story and language. The main session does not translate comments itself. Body translation and review (`hn-paper-article-translate`, `hn-paper-article-review`) run on Opus 5.5 (xhigh), and only the Chinese body (`hn-paper-article`) follows the session's model.
+Each story has at most 30 comments, and only the first 2 replies under any one comment are included. Comment translation belongs to `hn-paper-comments`, which runs on Opus 5.5 (medium reasoning), one agent per story and language. The main session does not translate comments itself. The three body agents (`hn-paper-article`, `hn-paper-article-translate`, `hn-paper-article-review`) run on Opus 5.5 (xhigh).
 
 ## Front-page translation file format
 

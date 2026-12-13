@@ -8,6 +8,8 @@
     ViewData["Preload"] = e?.Hero is { HasImage: false } heroStory ? Gradients.UrlFor(heroStory) : null;
     ViewData["Title"] = e is null ? "Hacker Newspaper" : $"Hacker Newspaper - {e.Date}";
     ViewData["DateLabel"] = e?.DateLabel;
+    ViewData["DateHref"] = e?.FrontUrl;
+    ViewData["DateDay"] = e?.Day;
     ViewData["Canonical"] = Model.CanonicalPath;
     ViewData["Alternates"] = Model.Alternates;
     ViewData["Robots"] = !lang.IsDefault && e is { Translated: false } ? "noindex" : null;
@@ -29,7 +31,7 @@ else
 <main>
 @if (!Model.IsLatest)
 {
-  <nav class="issue-nav" aria-label="@t.EditionNav">
+  <nav class="issue-nav" aria-label="@t.EditionNav" data-ui="issue-nav">
     @if (Model.PrevDate is { } prev)
     {
       <a class="prev" href="@lang.Path(Model.PathFor(prev))" rel="prev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>@day(prev).ToString(t.ShortDateEdition, lang.Culture)</span></a>
@@ -50,7 +52,7 @@ else
   <div class="lead">
     @if (e.Hero is { } hero)
     {
-    <article class="hero linkbox">
+    <article class="hero linkbox" data-ui="hero">
       <h1><a href="@hero.Href">@hero.Title</a></h1>
       <div class="hero-body">
         <partial name="_HeroVisual" model="hero" />
@@ -68,7 +70,7 @@ else
     }
     @if (e.Subs.Count > 0)
     {
-    <div class="subs">
+    <div class="subs" data-ui="subs">
       @foreach (var s in e.Subs)
       {
       <article class="sub linkbox">
@@ -86,7 +88,7 @@ else
     </div>
     }
   </div>
-  <aside class="side">
+  <aside class="side" data-ui="side">
     @foreach (var s in e.Side)
     {
     <article class="card linkbox">
@@ -101,7 +103,7 @@ else
 @if (e.Photo is not null || e.Headlines.Count > 0)
 {
 <section class="band band-3">
-  <div class="col-a photo-lead">
+  <div class="col-a photo-lead" data-ui="photo">
     @if (e.Photo is { } photo)
     {
     <article class="linkbox">
@@ -116,7 +118,7 @@ else
     }
   </div>
   <div class="col-b">
-    <ul class="headlines">
+    <ul class="headlines" data-ui="headlines">
       @foreach (var s in e.Headlines)
       {
         <li class="linkbox"><partial name="_Story" model="s" /><partial name="_Meta" model="new Meta(s)" /></li>
@@ -124,7 +126,7 @@ else
     </ul>
   </div>
   <div class="col-c">
-    <ul class="briefs">
+    <ul class="briefs" data-ui="briefs">
       @foreach (var s in e.Briefs)
       {
         <li class="linkbox"><partial name="_Story" model="s" /><partial name="_Meta" model="new Meta(s)" /></li>
@@ -138,7 +140,7 @@ else
   <div class="main">
     @if (e.GridA.Count > 0)
     {
-    <div class="grid4">
+    <div class="grid4" data-ui="grid-a">
       @foreach (var s in e.GridA)
       {
         <article class="linkbox"><partial name="_Thumb" model="s" /><partial name="_Story" model="s" /><partial name="_Meta" model="new Meta(s)" /></article>
@@ -147,7 +149,7 @@ else
     }
     @if (e.ListA.Count > 0)
     {
-    <ul class="textlist">
+    <ul class="textlist" data-ui="list-a">
       @foreach (var s in e.ListA)
       {
         <li class="linkbox">
@@ -163,7 +165,7 @@ else
     }
     @if (e.GridB.Count > 0)
     {
-    <div class="grid4 grid-next">
+    <div class="grid4 grid-next" data-ui="grid-b">
       @foreach (var s in e.GridB)
       {
         <article class="linkbox"><partial name="_Thumb" model="s" /><partial name="_Story" model="s" /><partial name="_Meta" model="new Meta(s)" /></article>
@@ -172,7 +174,7 @@ else
     }
   </div>
   <aside class="aside">
-    <div class="box" id="popular">
+    <div class="box" id="popular" data-ui="popular">
       <div class="sec-head"><h2>@t.Popular</h2></div>
       <ol class="ranking">
         @foreach (var (s, i) in e.ByPoints.Take(5).Select((s, i) => (s, i + 1)))
@@ -181,7 +183,7 @@ else
         }
       </ol>
     </div>
-    <div class="box" id="comments">
+    <div class="box" id="comments" data-ui="most-commented">
       <div class="sec-head"><h2>@t.MostCommented</h2></div>
       <ol class="ranking">
         @foreach (var (s, i) in e.ByComments.Select((s, i) => (s, i + 1)))
@@ -195,7 +197,7 @@ else
 
 @if (e.More.Count > 0)
 {
-<section class="band">
+<section class="band" data-ui="more">
   <div class="sec-head"><h2>@t.OtherStories</h2></div>
   <ul class="textlist">
     @foreach (var s in e.More)
@@ -206,7 +208,7 @@ else
 </section>
 }
 
-<section class="band" id="rank">
+<section class="band" id="rank" data-ui="rank">
   <div class="sec-head"><h2><a href="#" title="@t.ToTop">Hacker News</a> @t.FrontPageRanking</h2></div>
   <ol class="fulllist">
     @foreach (var s in e.All)
@@ -232,6 +234,7 @@ else
 <script>
 (() => {
   const shown = { date: '@e.Date', complete: @(e.IsComplete(DateTime.UtcNow) ? "true" : "false") };
+  const rendered = @DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
   let last = 0;
   const check = async () => {
     if (document.visibilityState !== 'visible' || Date.now() - last < 60_000) return;
@@ -246,12 +249,13 @@ else
   setInterval(check, 5 * 60_000);
   document.addEventListener('visibilitychange', check);
   addEventListener('pageshow', e => { if (e.persisted) check(); });
+  if (Date.now() - rendered > 60_000) check();
 })();
 </script>
 }
 
 @section FooterNav {
-  <nav class="edition-nav" aria-label="@t.EditionNav">
+  <nav class="edition-nav" aria-label="@t.EditionNav" data-ui="footer-nav">
     @if (Model.PrevDate is { } prev)
     {
       <a href="@lang.Path(Model.PathFor(prev))">@string.Format(t.PrevEdition, prev)</a>

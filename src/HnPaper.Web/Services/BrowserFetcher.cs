@@ -8,6 +8,7 @@ namespace HnPaper.Web.Services;
 public sealed class BrowserFetcher : IAsyncDisposable
 {
     private readonly SemaphoreSlim _lock = new(1);
+    private readonly PublicOnlyProxy _proxy = new();
     private IPlaywright? _playwright;
     private IBrowser? _browser;
     private bool _unavailable;
@@ -92,6 +93,11 @@ public sealed class BrowserFetcher : IAsyncDisposable
         await _lock.WaitAsync(ct);
         try
         {
+            if (!await PublicNetwork.IsPublicHostAsync(uri.DnsSafeHost, ct))
+            {
+                Console.Error.WriteLine($"Couldn't open in a browser: {uri} (not a public internet address)");
+                return;
+            }
             if (await LaunchAsync() is not { } browser)
                 return;
 
@@ -122,7 +128,13 @@ public sealed class BrowserFetcher : IAsyncDisposable
         try
         {
             _playwright = await Playwright.CreateAsync();
-            _browser = await _playwright.Chromium.LaunchAsync(new() { Channel = "chrome", Headless = false, Args = ["--mute-audio"] });
+            _browser = await _playwright.Chromium.LaunchAsync(new()
+            {
+                Channel = "chrome",
+                Headless = false,
+                Args = ["--mute-audio"],
+                Proxy = new() { Server = _proxy.Server, Bypass = "<-loopback>" },
+            });
         }
         catch (Exception e)
         {
@@ -137,6 +149,7 @@ public sealed class BrowserFetcher : IAsyncDisposable
         if (_browser is not null)
             await _browser.CloseAsync();
         _playwright?.Dispose();
+        _proxy.Dispose();
         _lock.Dispose();
     }
 }

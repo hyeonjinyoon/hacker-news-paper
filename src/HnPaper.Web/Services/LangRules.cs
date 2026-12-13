@@ -29,7 +29,7 @@ public sealed partial record LangRules(
 
     private static readonly LangRules Zh = new(
         "为什么重要", "核心内容", "作者说明", "HN 讨论", "未能读取原文",
-        MinOneLiner: 10, MaxOneLiner: 60, MaxIntro: 170, SoftMaxSummary: 1000, MaxSummary: 1300, SummaryTarget: "350~900",
+        MinOneLiner: 10, MaxOneLiner: 60, MaxIntro: 170, SoftMaxSummary: 1000, MaxSummary: 1300, SummaryTarget: "500~1000",
         MaxBullet: 75, MaxReactionSentence: 60, MaxFootnote: 150, MaxBody: 2300,
         Script: Han(), Distinct: Han(), Foreign: HangulOrKana(), BodyForeign: HangulOrKana(), BodyForeignName: "Hangul or kana",
         WrongStyle: null, StyleName: "");

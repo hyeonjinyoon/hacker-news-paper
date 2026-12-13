@@ -59,6 +59,8 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
         {
             AutomaticDecompression = DecompressionMethods.All,
             MaxAutomaticRedirections = 5,
+            ConnectCallback = PublicNetwork.ConnectCallback,
+            UseProxy = false,
         };
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -406,9 +408,9 @@ public sealed partial class HnCollector(HttpClient http, BrowserFetcher? browser
                 total += read;
             return (Encoding.UTF8.GetString(buffer, 0, total), false);
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            return (null, true);
+            return (null, !PublicNetwork.IsRefusal(e));
         }
     }
 

@@ -9,10 +9,11 @@
 <html>
 <head>
 <meta charset="utf-8">
+<script>document.documentElement.style.setProperty('--size', (location.hash.slice(1) || '180') + 'px')</script>
 <style>
   *{margin:0;padding:0}
-  html,body{width:180px;height:180px;overflow:hidden;background:#111}
-  img{display:block;width:180px;height:180px}
+  html,body{width:var(--size);height:var(--size);overflow:hidden;background:#111}
+  img{display:block;width:var(--size);height:var(--size)}
 </style>
 </head>
 <body>

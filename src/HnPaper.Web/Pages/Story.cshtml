@@ -9,6 +9,8 @@
     var t = lang.Text;
     ViewData["Title"] = $"{s.Title} - Hacker Newspaper";
     ViewData["DateLabel"] = e.DateLabel;
+    ViewData["DateHref"] = e.FrontUrl;
+    ViewData["DateDay"] = e.Day;
     ViewData["NavBase"] = e.Href;
     ViewData["Canonical"] = $"/{e.Date}/{s.Raw.Id}";
     ViewData["Alternates"] = Model.Alternates;
@@ -286,7 +288,7 @@
     <nav class="story-nav" aria-label="@t.StoryNav">
       @if (Model.Prev is { } prev)
       {
-        <a class="prev" href="@prev.Href"><span class="label"><span>← @t.PrevStory</span><span>@string.Format(t.Rank, prev.Raw.Rank)</span></span><strong>@prev.Title</strong></a>
+        <a class="prev" href="@prev.Href"><span class="label"><span>@t.PrevStory</span><span>@string.Format(t.Rank, prev.Raw.Rank)</span></span><strong>@prev.Title</strong></a>
       }
       else
       {
@@ -295,7 +297,7 @@
       <a class="home" href="@e.Href">@t.ToFrontPage</a>
       @if (Model.Next is { } next)
       {
-        <a class="next" href="@next.Href"><span class="label"><span>@t.NextStory</span><span>@string.Format(t.Rank, next.Raw.Rank) →</span></span><strong>@next.Title</strong></a>
+        <a class="next" href="@next.Href"><span class="label"><span>@t.NextStory</span><span>@string.Format(t.Rank, next.Raw.Rank)</span></span><strong>@next.Title</strong></a>
       }
     </nav>
   </main>

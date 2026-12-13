@@ -12,7 +12,7 @@ using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
-if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate" or "read-page")
+if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate" or "read-page" or "og")
     return await Cli.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,6 +25,11 @@ builder.Services.AddSingleton<OgImageMaker>();
 builder.Services.AddSingleton<SiteUrl>();
 builder.Services.AddSingleton<SearchIndex>();
 builder.Services.AddSingleton<SiteAnalytics>();
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy(SiteAnalytics.BeaconPolicy, SiteAnalytics.BeaconLimit);
+});
 
 if (!builder.Environment.IsDevelopment())
 {
@@ -90,6 +95,7 @@ if (!app.Environment.IsDevelopment())
 var editions = app.Services.GetRequiredService<EditionStore>();
 app.Use((http, next) => LangRouting.HandleAsync(http, next, editions));
 app.UseRouting();
+app.UseRateLimiter();
 app.MapRazorPages();
 app.MapPost("/lang", LangRouting.ChooseAsync);
 
@@ -113,7 +119,7 @@ app.MapGet("/latest", (HttpContext http, EditionStore store) =>
     return Results.Json(new { date, complete = date is not null && store.Load(lang, date)?.IsComplete(DateTime.UtcNow) == true });
 });
 
-app.MapPost("/b", analytics.BeaconAsync);
+app.MapPost("/b", analytics.BeaconAsync).RequireRateLimiting(SiteAnalytics.BeaconPolicy);
 app.MapGet("/me", analytics.Register);
 app.MapGet("/go/github", analytics.OpenRepo);
 
@@ -122,9 +128,9 @@ app.MapGet("/sitemap.xml", (HttpContext http, EditionStore store, SiteUrl site) 
     http.Response.Headers.CacheControl = "public, max-age=3600";
     return Results.Text(Sitemap.Build(site.For(http.Request), store, paper), "application/xml; charset=utf-8");
 });
-app.MapGet("/feed.xml", (HttpContext http, EditionStore store, SiteUrl site) =>
+app.MapGet("/feed.xml", (HttpContext http, EditionStore store, SiteUrl site, OgImageMaker og) =>
 {
-    var bytes = Encoding.UTF8.GetBytes(Feed.Build(site.For(http.Request), http.Language(), store, DateTime.UtcNow));
+    var bytes = Encoding.UTF8.GetBytes(Feed.Build(site.For(http.Request), http.Language(), store, og, DateTime.UtcNow));
     http.Response.Headers.CacheControl = "public, max-age=900";
     return Results.Bytes(bytes, "application/rss+xml; charset=utf-8",
         entityTag: new EntityTagHeaderValue($"\"{Convert.ToHexString(SHA256.HashData(bytes), 0, 8)}\""));

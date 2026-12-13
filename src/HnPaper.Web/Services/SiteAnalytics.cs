@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Data.Sqlite;
 
 namespace HnPaper.Web.Services;
@@ -26,6 +28,20 @@ public sealed partial class SiteAnalytics : IDisposable
     private static readonly KeyValuePair<string, object?> SelfTag = new("visitor.self", "1");
     private const string VisitorIdTag = "visitor.id";
 
+    public const string BeaconPolicy = "beacon";
+    private const int MaxBeaconBytes = 2048;
+
+    private const int MaxVisitorsPerNetwork = 500;
+    private const int MaxVerifiedPerNetwork = 100;
+
+    private const int DailyDistinctLimit = 2000;
+    private const string Overflow = "(하루 한도 초과)";
+
+    private static readonly int VisitRetentionDays = (int)CookieLifetime.TotalDays;
+    private const int DetailRetentionDays = 90;
+    private static readonly string[] DetailTables =
+        ["page_views", "visitor_ips", "crawls", "searches", "not_found", "clicks", "ui_clicks", "read_depth", "active_time", "view_beacons", "feed_fetches"];
+
     private readonly EditionStore _store;
     private readonly byte[] _salt;
     private readonly string _ownerKey;
@@ -34,6 +50,14 @@ public sealed partial class SiteAnalytics : IDisposable
     private readonly Lock _gate = new();
     private long _version;
     private (string Today, long Version, int Daily, int Weekly, int SelfDaily, int SelfWeekly) _counts = ("", -1, 0, 0, 0, 0);
+    private readonly Dictionary<string, (string Today, long Version, int Daily, int Weekly)> _zoneCounts = [];
+    private string _prunedDay = "";
+    private readonly DailyValues _notFoundPaths = new(DailyDistinctLimit);
+    private readonly DailyValues _searchQueries = new(DailyDistinctLimit);
+    private readonly DailyValues _clickLinks = new(DailyDistinctLimit);
+    private readonly DailyValues _uiTargets = new(DailyDistinctLimit);
+    private readonly DailyValues _beaconShapes = new(DailyDistinctLimit);
+    private readonly DailyValues _feedFetchers = new(DailyDistinctLimit);
 
     private readonly Meter _meter = new(MeterName);
     private readonly Counter<long> _visitors;
@@ -43,10 +67,12 @@ public sealed partial class SiteAnalytics : IDisposable
     private readonly Counter<long> _searches;
     private readonly Counter<long> _notFound;
     private readonly Counter<long> _clicks;
+    private readonly Counter<long> _uiClicks;
     private readonly Counter<long> _depth;
     private readonly Counter<long> _active;
     private readonly Counter<long> _env;
     private readonly Counter<long> _unverified;
+    private readonly Counter<long> _feedRequests;
 
     public SiteAnalytics(PaperOptions options, EditionStore store, IConfiguration configuration)
     {
@@ -79,10 +105,13 @@ public sealed partial class SiteAnalytics : IDisposable
         _searches = _meter.CreateCounter<long>("hnpaper.search.queries", "{query}", "사이트 안 검색");
         _notFound = _meter.CreateCounter<long>("hnpaper.not_found", "{request}", "404 응답");
         _clicks = _meter.CreateCounter<long>("hnpaper.outbound.clicks", "{click}", "바깥 링크 클릭");
+        _uiClicks = _meter.CreateCounter<long>("hnpaper.ui.clicks", "{click}", "링크·버튼을 누른 자리(ui.slot)·부분(ui.part)·간 곳(ui.target)");
         _depth = _meter.CreateCounter<long>("hnpaper.read.depth", "{page}", "기사 페이지를 떠날 때까지 내려 본 정도(%)");
         _active = _meter.CreateCounter<long>("hnpaper.active.time", "s", "탭이 보이고 마지막 입력 뒤 30초 안이던 시간");
         _env = _meter.CreateCounter<long>("hnpaper.visitors.env", "{visitor}", "방문자의 브라우저 시간대·언어(하루 한 번)");
         _unverified = _meter.CreateCounter<long>("hnpaper.unverified.renders", "{view}", "자바스크립트 확인 전 브라우저 요청");
+        _feedRequests = _meter.CreateCounter<long>("hnpaper.feed.requests", "{request}", "RSS 피드 요청");
+        _meter.CreateObservableGauge<long>("hnpaper.feed.subscribers", FeedSubscribers, "{subscriber}", "RSS 구독자 어림값(최근 24시간)");
         _meter.CreateObservableGauge<long>("hnpaper.visitors.today", () => { var c = Counts(); return Split(c.Daily, c.SelfDaily); }, "{visitor}", "오늘 순 방문자");
         _meter.CreateObservableGauge<long>("hnpaper.visitors.week", () => { var c = Counts(); return Split(c.Weekly, c.SelfWeekly); }, "{visitor}", "최근 7일 순 방문자");
         _meter.CreateObservableGauge<long>("hnpaper.owners", Owners, "{device}", "내 기기로 등록한 방문자 ID");
@@ -106,6 +135,25 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private static Measurement<long>[] Split(int all, int self) => [new(all - self), new(self, SelfTag)];
 
+    private sealed class DailyValues(int limit)
+    {
+        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+        private string _day = "";
+
+        public bool Keep(string day, string value)
+        {
+            lock (_seen)
+            {
+                if (_day != day)
+                {
+                    _seen.Clear();
+                    _day = day;
+                }
+                return _seen.Contains(value) || (_seen.Count < limit && _seen.Add(value));
+            }
+        }
+    }
+
     // visitor.id는 visits.db의 visitor와 같은 값이다. 이 속성 때문에 속성 조합이 사람 수만큼 늘어난다.
     // OTel SDK는 내보내기 한 번(1분)에 지표당 2000조합을 넘으면 otel.metric.overflow로 묶는다.
     private static TagList Mark(TagList tags, string? id, bool self)
@@ -126,7 +174,7 @@ public sealed partial class SiteAnalytics : IDisposable
     [GeneratedRegex(@"bot|crawl|spider|slurp|archiver|externalhit|externalagent|preview|embed|scrap|fetch|monitor|uptime|lighthouse|headless|phantom|python|curl|wget|http-?client|okhttp|java/|axios|feed|rss|inspectiontool|google-|yeti|daum/|daumoa", RegexOptions.IgnoreCase)]
     private static partial Regex NotAPerson();
 
-    [GeneratedRegex("^[0-9a-f]{16}$")]
+    [GeneratedRegex(@"^[0-9a-f]{16}\z")]
     private static partial Regex IdPattern();
 
     public async Task TrackAsync(HttpContext http, RequestDelegate next)
@@ -160,10 +208,13 @@ public sealed partial class SiteAnalytics : IDisposable
         await next(http);
 
         var status = http.Response.StatusCode;
+        var pageType = PageType(path);
         try
         {
             if (!person)
-                RecordCrawl(CrawlerName(agent), status, PageType(path), id: null, self: false);
+                RecordCrawl(CrawlerName(agent), status, pageType, id: null, self: false);
+            if (pageType == "feed")
+                RecordFeed(path, agent, address, status);
             if (status == StatusCodes.Status404NotFound)
                 RecordNotFound(path, bot: !person, id, self);
             if (id is not null && IsPage(http.Response) && RecordView(http, id, address, path, agent, self)
@@ -185,19 +236,25 @@ public sealed partial class SiteAnalytics : IDisposable
         var agent = http.Request.Headers.UserAgent.ToString();
         if (PublicAddress(http) is not { } address || !IsPerson(agent))
             return StatusCodes.Status204NoContent;
-        if (http.Request.ContentLength is > 2048)
+        if (http.Request.ContentLength is > MaxBeaconBytes)
             return StatusCodes.Status400BadRequest;
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } body)
+            body.MaxRequestBodySize = MaxBeaconBytes;
 
         Beacon? beacon;
         try
         {
-            beacon = await JsonSerializer.DeserializeAsync<Beacon>(http.Request.Body, BeaconJson);
+            beacon = await JsonSerializer.DeserializeAsync<Beacon>(http.Request.Body, BeaconJson, http.RequestAborted);
         }
         catch (JsonException)
         {
             return StatusCodes.Status400BadRequest;
         }
-        if (beacon?.Path is not { } path || path.Length > 200 || PageType(path) is "other")
+        catch (BadHttpRequestException e)
+        {
+            return e.StatusCode;
+        }
+        if (beacon?.Path is not { } path || path.Length > 200 || !IsKnownPage(path))
             return StatusCodes.Status400BadRequest;
 
         var id = Identify(http, address, agent);
@@ -209,6 +266,11 @@ public sealed partial class SiteAnalytics : IDisposable
                 case "click" when beacon.Kind is "original" or "hn" or "external"
                                   && beacon.Host is { Length: > 0 and <= 100 } host && HostPattern().IsMatch(host):
                     RecordClick(path, beacon.Kind, host.ToLowerInvariant(), LinkUrl(beacon.Url, host), id, self);
+                    if (IsUiPlace(beacon.Slot, beacon.Part))
+                        RecordUi(path, beacon.Slot!, beacon.Part!, host.ToLowerInvariant(), id, self);
+                    return StatusCodes.Status204NoContent;
+                case "ui" when IsUiPlace(beacon.Slot, beacon.Part) && UiTarget(beacon.To) is { } to:
+                    RecordUi(path, beacon.Slot!, beacon.Part!, to, id, self);
                     return StatusCodes.Status204NoContent;
                 case "depth" when beacon.Depth is 0 or 25 or 50 or 75 or 100 && PageType(path) == "story":
                     RecordDepth(path, beacon.Depth.Value, id, self);
@@ -240,14 +302,18 @@ public sealed partial class SiteAnalytics : IDisposable
             : tz is null ? "no-tz"
             : tz == "UTC" || tz.StartsWith("Etc/", StringComparison.Ordinal) ? "utc-tz"
             : "verified";
+        if (outcome == "verified")
+        {
+            var lang = beacon.Lang is { Length: <= 35 } given && LanguagePattern().IsMatch(given) ? given : "";
+            if (!Verify(http, visitor!, address, path, tz!, lang, Trim(beacon.Ref ?? "", 500), self))
+                outcome = "network-cap";
+        }
         RecordViewBeacon(http.Request, outcome, tz ?? "", beacon.Lang ?? "", agent);
         switch (outcome)
         {
             case "no-cookie" or "bad-tz":
                 return StatusCodes.Status400BadRequest;
-            case "verified":
-                var lang = beacon.Lang is { Length: <= 35 } given && LanguagePattern().IsMatch(given) ? given : "";
-                Verify(http, visitor!, address, path, tz!, lang, Trim(beacon.Ref ?? "", 500), self);
+            case "verified" or "network-cap":
                 return StatusCodes.Status204NoContent;
             default:
                 RecordCrawl("automated-browser", StatusCodes.Status200OK, PageType(path), visitor, self);
@@ -255,7 +321,35 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, string? Url, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref);
+    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, string? Url, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref,
+        string? Slot, string? Part, string? To);
+
+    private static readonly FrozenSet<string> UiSlots = FrozenSet.Create(StringComparer.Ordinal,
+        "util", "logo", "gnb", "tools", "issue-nav", "hero", "subs", "side", "photo", "headlines", "briefs",
+        "grid-a", "list-a", "grid-b", "popular", "most-commented", "more", "rank", "footer-nav", "footer", "lang");
+    private static readonly FrozenSet<string> UiParts = FrozenSet.Create(StringComparer.Ordinal,
+        "title", "thumb", "box", "comments", "link", "button", "menu");
+
+    private static bool IsUiPlace(string? slot, string? part) =>
+        slot is not null && UiSlots.Contains(slot) && part is not null && UiParts.Contains(part);
+
+    private string? UiTarget(string? to)
+    {
+        if (to is null || to.Length > 200)
+            return null;
+        if (to == "lang" || (to.StartsWith("lang:", StringComparison.Ordinal) && Lang.Find(to[5..]) is not null) || UiAnchorPattern().IsMatch(to))
+            return to;
+        if (!to.StartsWith('/'))
+            return null;
+        var hash = to.IndexOf('#');
+        var (path, anchor) = hash < 0 ? (to, "") : (to[..hash], to[hash..]);
+        if (anchor.Length > 0 && !UiAnchorPattern().IsMatch(anchor))
+            return null;
+        return LangRouting.Split(path).Path is "/feed.xml" or "/go/github" || IsKnownPage(path) ? to : null;
+    }
+
+    [GeneratedRegex(@"^#[a-z-]{0,20}\z")]
+    private static partial Regex UiAnchorPattern();
 
     private static string LinkUrl(string? url, string host) =>
         url is { Length: <= 300 } && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
@@ -271,7 +365,7 @@ public sealed partial class SiteAnalytics : IDisposable
     [GeneratedRegex(@"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$")]
     private static partial Regex LanguagePattern();
 
-    private static bool IsPerson(string agent) =>
+    internal static bool IsPerson(string agent) =>
         agent.Contains("Mozilla/", StringComparison.Ordinal) && !NotAPerson().IsMatch(agent);
 
     private string Identify(HttpContext http, string address, string agent)
@@ -303,8 +397,21 @@ public sealed partial class SiteAnalytics : IDisposable
         var remote = http.Connection.RemoteIpAddress;
         if (remote is null || !IPAddress.IsLoopback(remote))
             return null;
-        return http.Request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 } forwarded ? forwarded : null;
+        return http.Request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 } forwarded && IPAddress.TryParse(forwarded, out _)
+            ? forwarded
+            : null;
     }
+
+    public static RateLimitPartition<string> BeaconLimit(HttpContext http) =>
+        PublicAddress(http) is { } address && ParseAddress(address) is { } ip
+            ? RateLimitPartition.GetTokenBucketLimiter(Network(ip), _ => new TokenBucketRateLimiterOptions
+            {
+                TokenLimit = 60,
+                TokensPerPeriod = 1,
+                ReplenishmentPeriod = TimeSpan.FromSeconds(2),
+                QueueLimit = 0,
+            })
+            : RateLimitPartition.GetNoLimiter("");
 
     [GeneratedRegex(@"^/editions/\d{4}-\d{2}/?$")]
     private static partial Regex MonthPath();
@@ -323,6 +430,19 @@ public sealed partial class SiteAnalytics : IDisposable
         if (StoryParts().Match(rest) is not { Success: true } match || !long.TryParse(match.Groups[2].Value, out var id))
             return "";
         return _store.Load(lang, match.Groups[1].Value)?.All.FirstOrDefault(s => s.Raw.Id == id)?.Title ?? "";
+    }
+
+    private bool IsKnownPage(string path)
+    {
+        var (lang, rest) = LangRouting.Split(path);
+        if (StoryParts().Match(rest) is { Success: true } story)
+            return long.TryParse(story.Groups[2].Value, out var id)
+                && _store.Load(lang, story.Groups[1].Value)?.All.Any(s => s.Raw.Id == id) == true;
+        if (EditionPath().IsMatch(rest))
+            return _store.Load(lang, rest.Trim('/')) is not null;
+        if (MonthPath().IsMatch(rest))
+            return EditionStore.Months(_store.List(lang)).Contains(rest.TrimEnd('/')[^7..]);
+        return rest is "/" or "/search" or "/editions";
     }
 
     private static string PageType(string path)
@@ -387,7 +507,7 @@ public sealed partial class SiteAnalytics : IDisposable
     private static string Device(string agent) =>
         TabletAgent().IsMatch(agent) ? "tablet" : MobileAgent().IsMatch(agent) ? "mobile" : "desktop";
 
-    private static string Country(HttpRequest request) =>
+    internal static string Country(HttpRequest request) =>
         request.Headers["CF-IPCountry"].ToString() is { Length: 2 } code && char.IsAsciiLetterUpper(code[0]) && char.IsAsciiLetterOrDigit(code[1])
             ? code
             : "unknown";
@@ -452,6 +572,120 @@ public sealed partial class SiteAnalytics : IDisposable
         return agent.Contains("Mozilla/", StringComparison.Ordinal) ? "other-bot" : "other-client";
     }
 
+    private static readonly (string Pattern, string Name)[] FeedServices =
+    [
+        ("Feedly", "Feedly"), ("Inoreader", "Inoreader"), ("NewsBlur", "NewsBlur"), ("Feedbin", "Feedbin"),
+        ("theoldreader", "The Old Reader"), ("BazQux", "BazQux"), ("Feedspot", "Feedspot"), ("Netvibes", "Netvibes"),
+        ("Bloglovin", "Bloglovin"), ("Readwise", "Readwise"), ("Folo", "Folo"), ("Flipboard", "Flipboard"),
+        ("Superfeedr", "Superfeedr"), ("Blogtrottr", "Blogtrottr"), ("MonitoRSS", "MonitoRSS"), ("IFTTT", "IFTTT"),
+        ("Zapier", "Zapier"), ("Slackbot", "Slack"),
+    ];
+
+    private static readonly (string Pattern, string Name)[] FeedApps =
+    [
+        ("NetNewsWire", "NetNewsWire"), ("Reeder", "Reeder"), ("ReadKit", "ReadKit"), ("Miniflux", "Miniflux"),
+        ("FreshRSS", "FreshRSS"), ("Tiny Tiny RSS", "Tiny Tiny RSS"), ("Nextcloud-News", "Nextcloud News"),
+        ("Thunderbird", "Thunderbird"), ("Newsboat", "Newsboat"), ("Liferea", "Liferea"), ("QuiteRSS", "QuiteRSS"),
+        ("Akregator", "Akregator"), ("Feeder", "Feeder"), ("rss2email", "rss2email"),
+    ];
+
+    [GeneratedRegex(@"\b\d{1,7}(?=\s*(?:subscribers?|readers?)\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex SubscriberCount();
+
+    private readonly record struct FeedClient(string Reader, string Kind, int? Subscribers);
+
+    private static FeedClient ClassifyFeed(string agent)
+    {
+        int? count = SubscriberCount().Match(agent) is { Success: true } match ? int.Parse(match.ValueSpan, CultureInfo.InvariantCulture) : null;
+        foreach (var (pattern, name) in FeedServices)
+        {
+            if (agent.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                return new(name, "service", count);
+        }
+        foreach (var (pattern, name) in FeedApps)
+        {
+            if (agent.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                return new(name, "app", null);
+        }
+        var crawler = CrawlerName(agent);
+        if (crawler is not ("other-bot" or "other-client"))
+            return new(crawler, "crawler", null);
+        if (IsPerson(agent))
+            return new("browser", "browser", null);
+        return count is null ? new("other", "app", null) : new("other", "service", count);
+    }
+
+    private string FeedFetcher(FeedClient client, string agent, string address) => client switch
+    {
+        { Kind: "service", Reader: not "other" } or { Kind: "crawler" } => client.Reader,
+        { Kind: "service" } => Hash(SubscriberCount().Replace(agent, "#", 1)),
+        _ => Hash((ParseAddress(address) is { } ip ? Network(ip) : address) + "\n" + agent),
+    };
+
+    private void RecordFeed(string path, string agent, string address, int status)
+    {
+        var lang = LangRouting.Split(path).Lang.Code;
+        var client = ClassifyFeed(agent);
+        var fetcher = FeedFetcher(client, agent, address);
+        var (reader, kind, stored, subscribers) = (client.Reader, client.Kind, Trim(agent, AgentLength), client.Subscribers);
+        var today = Today();
+        if (!_feedFetchers.Keep(today, lang + "\n" + fetcher))
+            (fetcher, reader, kind, stored, subscribers) = (Overflow, Overflow, "overflow", "", null);
+        lock (_gate)
+            Execute("""
+                INSERT INTO feed_fetches (day, lang, fetcher, reader, kind, agent, subscribers, requests, last_at)
+                VALUES ($day, $lang, $fetcher, $reader, $kind, $agent, $subscribers, 1, $now)
+                ON CONFLICT (day, lang, fetcher) DO UPDATE SET agent = excluded.agent,
+                    subscribers = COALESCE(excluded.subscribers, subscribers), requests = requests + 1, last_at = excluded.last_at
+                """, ("$day", today), ("$lang", lang), ("$fetcher", fetcher), ("$reader", reader), ("$kind", kind), ("$agent", stored),
+                ("$subscribers", (object?)subscribers ?? DBNull.Value), ("$now", DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        _feedRequests.Add(1, new TagList
+        {
+            { "page.lang", lang }, { "feed.reader", reader }, { "feed.kind", kind }, { "http.response.status_code", status },
+        });
+    }
+
+    private IEnumerable<Measurement<long>> FeedSubscribers()
+    {
+        var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (long)TimeSpan.FromDays(1).TotalSeconds;
+        var latest = new Dictionary<(string Lang, string Fetcher), (string Reader, long Count, long At)>();
+        try
+        {
+            lock (_gate)
+            {
+                using var select = Command("""
+                    SELECT lang, fetcher, reader, CASE kind WHEN 'service' THEN COALESCE(subscribers, 1) WHEN 'app' THEN 1 ELSE 0 END, last_at
+                    FROM feed_fetches WHERE day >= $from AND last_at >= $since
+                    """, ("$from", Day(Today()).AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), ("$since", since));
+                using var row = select.ExecuteReader();
+                while (row.Read())
+                {
+                    var key = (row.GetString(0), row.GetString(1));
+                    if (!latest.TryGetValue(key, out var seen) || row.GetInt64(4) > seen.At)
+                        latest[key] = (row.GetString(2), row.GetInt64(3), row.GetInt64(4));
+                }
+            }
+        }
+        catch (SqliteException)
+        {
+            return [];
+        }
+
+        var measurements = new List<Measurement<long>>();
+        foreach (var lang in Lang.All)
+        {
+            var langTag = new KeyValuePair<string, object?>("page.lang", lang.Code);
+            var readers = latest.Where(e => e.Key.Lang == lang.Code && e.Value.Count > 0)
+                .GroupBy(e => e.Value.Reader, e => e.Value.Count)
+                .Select(g => (Reader: g.Key, Count: g.Sum()))
+                .ToList();
+            measurements.Add(new(readers.Sum(r => r.Count), langTag));
+            foreach (var (reader, count) in readers)
+                measurements.Add(new(count, langTag, new KeyValuePair<string, object?>("feed.reader", reader)));
+        }
+        return measurements;
+    }
+
     private bool RecordView(HttpContext http, string id, string address, string path, string agent, bool self)
     {
         var request = http.Request;
@@ -464,6 +698,11 @@ public sealed partial class SiteAnalytics : IDisposable
         (int Days, string First) history = (0, "");
         lock (_gate)
         {
+            if (VisitState(today, id) is null && NetworkVisitors(today, address, verified: false) >= MaxVisitorsPerNetwork)
+            {
+                _unverified.Add(1, Mark(new TagList { { "country", country }, { "page.type", PageType(path) }, { "device", device } }, id: null, self));
+                return false;
+            }
             using (var upsert = Command("""
                 INSERT INTO visits (day, visitor, first_at, last_at, views, source, device, country, revisit, region, region_code, city, ip_tz, agent)
                 VALUES ($day, $visitor, $now, $now, 1, $source, $device, $country,
@@ -493,7 +732,7 @@ public sealed partial class SiteAnalytics : IDisposable
         return verified;
     }
 
-    private void Verify(HttpContext http, string visitor, string address, string path, string tz, string lang, string referer, bool self)
+    private bool Verify(HttpContext http, string visitor, string address, string path, string tz, string lang, string referer, bool self)
     {
         var request = http.Request;
         var agent = request.Headers.UserAgent.ToString();
@@ -505,6 +744,8 @@ public sealed partial class SiteAnalytics : IDisposable
         (int Days, string First) history = (0, "");
         lock (_gate)
         {
+            if (VisitState(today, visitor) != true && NetworkVisitors(today, address, verified: true) >= MaxVerifiedPerNetwork)
+                return false;
             const string columns = "source, device, country, revisit, region, region_code, city";
             using (var update = Command($"""
                 UPDATE visits SET verified = 1, browser_tz = COALESCE(browser_tz, $tz), lang = COALESCE(lang, $lang)
@@ -542,7 +783,7 @@ public sealed partial class SiteAnalytics : IDisposable
             }
         }
         if (visit is not { } v)
-            return;
+            return true;
 
         _visitors.Add(1, Mark(new TagList
         {
@@ -558,6 +799,27 @@ public sealed partial class SiteAnalytics : IDisposable
         }, visitor, self));
         CountPageView(path, v.Device, firstToday: true, self,
             new Reader(visitor, v.Country, v.Region, v.RegionCode, v.City, history.Days, history.First, NetworkHash(address)));
+        return true;
+    }
+
+    private bool? VisitState(string day, string visitor)
+    {
+        using var select = Command("SELECT COALESCE(verified, 0) FROM visits WHERE day = $day AND visitor = $visitor", ("$day", day), ("$visitor", visitor));
+        return select.ExecuteScalar() is long flag ? flag == 1 : null;
+    }
+
+    private int NetworkVisitors(string day, string address, bool verified)
+    {
+        if (ParseAddress(address) is not { } ip)
+            return 0;
+        using var count = Command(verified
+            ? """
+              SELECT COUNT(DISTINCT i.visitor) FROM visitor_ips i JOIN visits v ON v.day = i.day AND v.visitor = i.visitor
+              WHERE i.network = $network AND i.day = $day AND v.verified = 1
+              """
+            : "SELECT COUNT(DISTINCT visitor) FROM visitor_ips WHERE network = $network AND day = $day",
+            ("$network", Network(ip)), ("$day", day));
+        return Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     private void RecordAddress(string day, string visitor, string address, long now)
@@ -640,17 +902,21 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private void RecordViewBeacon(HttpRequest request, string outcome, string tz, string lang, string agent)
     {
+        (tz, lang, agent) = (Trim(tz, 40), Trim(lang, 35), Trim(agent, AgentLength));
+        if (!_beaconShapes.Keep(Today(), $"{tz}\n{lang}\n{agent}"))
+            (tz, lang, agent) = ("", "", Overflow);
         lock (_gate)
             Execute("""
                 INSERT INTO view_beacons (day, outcome, country, tz, lang, agent, count) VALUES ($day, $outcome, $country, $tz, $lang, $agent, 1)
                 ON CONFLICT (day, outcome, country, tz, lang, agent) DO UPDATE SET count = count + 1
-                """, ("$day", Today()), ("$outcome", outcome), ("$country", Country(request)), ("$tz", Trim(tz, 40)), ("$lang", Trim(lang, 35)),
-                ("$agent", Trim(agent, AgentLength)));
+                """, ("$day", Today()), ("$outcome", outcome), ("$country", Country(request)), ("$tz", tz), ("$lang", lang), ("$agent", agent));
     }
 
     private void RecordNotFound(string path, bool bot, string? id, bool self)
     {
         var trimmed = Trim(path, 200);
+        if (!_notFoundPaths.Keep(Today(), trimmed))
+            trimmed = Overflow;
         lock (_gate)
             Execute("""
                 INSERT INTO not_found (day, path, bot, hits) VALUES ($day, $path, $bot, 1)
@@ -661,6 +927,8 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private void RecordSearch(string query, int results, string id, bool self)
     {
+        if (!_searchQueries.Keep(Today(), query))
+            query = Overflow;
         lock (_gate)
             Execute("""
                 INSERT INTO searches (day, query, results, count) VALUES ($day, $query, $results, 1)
@@ -671,6 +939,8 @@ public sealed partial class SiteAnalytics : IDisposable
 
     private void RecordClick(string path, string kind, string host, string url, string id, bool self)
     {
+        if (!_clickLinks.Keep(Today(), $"{host}\n{url}"))
+            (host, url) = (Overflow, "");
         lock (_gate)
             Execute("""
                 INSERT INTO clicks (day, path, kind, host, count) VALUES ($day, $path, $kind, $host, 1)
@@ -680,6 +950,21 @@ public sealed partial class SiteAnalytics : IDisposable
         if (url.Length > 0)
             tags.Add("link.url", url);
         _clicks.Add(1, Mark(tags, id, self));
+    }
+
+    private void RecordUi(string path, string slot, string part, string target, string id, bool self)
+    {
+        if (!_uiTargets.Keep(Today(), target))
+            target = Overflow;
+        lock (_gate)
+            Execute("""
+                INSERT INTO ui_clicks (day, path, slot, part, target, count) VALUES ($day, $path, $slot, $part, $target, 1)
+                ON CONFLICT (day, path, slot, part, target) DO UPDATE SET count = count + 1
+                """, ("$day", Today()), ("$path", path), ("$slot", slot), ("$part", part), ("$target", target));
+        _uiClicks.Add(1, Mark(new TagList
+        {
+            { "page.type", PageType(path) }, { "page.path", path }, { "ui.slot", slot }, { "ui.part", part }, { "ui.target", target },
+        }, id, self));
     }
 
     private void RecordDepth(string path, int depth, string id, bool self)
@@ -703,10 +988,34 @@ public sealed partial class SiteAnalytics : IDisposable
         _active.Add(seconds, Mark(new TagList { { "page.type", PageType(path) }, { "page.path", path } }, id, self));
     }
 
-    public (int Today, int Week) VisitorCounts()
+    public (int Today, int Week) VisitorCounts(TimeZoneInfo zone)
     {
-        var counts = Counts();
-        return (counts.Daily, counts.Weekly);
+        if (zone.Id == Kst.Zone.Id)
+        {
+            var counts = Counts();
+            return (counts.Daily, counts.Weekly);
+        }
+
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
+        var key = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            if (_zoneCounts.TryGetValue(zone.Id, out var cached) && cached.Today == key && cached.Version == _version)
+                return (cached.Daily, cached.Weekly);
+            var daySince = Midnight(today, zone);
+            var weekSince = Midnight(today.AddDays(-(WeekDays - 1)), zone);
+            using var count = Command("""
+                SELECT (SELECT COUNT(DISTINCT visitor) FROM visits WHERE day >= $dayFrom AND last_at >= $daySince AND verified = 1),
+                       (SELECT COUNT(DISTINCT visitor) FROM visits WHERE day >= $weekFrom AND last_at >= $weekSince AND verified = 1)
+                """,
+                ("$dayFrom", KstDate(daySince)), ("$daySince", daySince.ToUnixTimeSeconds()),
+                ("$weekFrom", KstDate(weekSince)), ("$weekSince", weekSince.ToUnixTimeSeconds()));
+            using var row = count.ExecuteReader();
+            row.Read();
+            var counts = (Today: key, Version: _version, Daily: row.GetInt32(0), Weekly: row.GetInt32(1));
+            _zoneCounts[zone.Id] = counts;
+            return (counts.Daily, counts.Weekly);
+        }
     }
 
     private (string Today, long Version, int Daily, int Weekly, int SelfDaily, int SelfWeekly) Counts()
@@ -714,6 +1023,8 @@ public sealed partial class SiteAnalytics : IDisposable
         var today = Today();
         lock (_gate)
         {
+            if (_prunedDay != today)
+                Prune(today);
             if (_counts.Today != today || _counts.Version != _version)
             {
                 using var count = Command("""
@@ -731,6 +1042,21 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
+    private void Prune(string today)
+    {
+        string Cutoff(int days) => Day(today).AddDays(-days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        try
+        {
+            Execute("DELETE FROM visits WHERE day < $cutoff", ("$cutoff", Cutoff(VisitRetentionDays)));
+            foreach (var table in DetailTables)
+                Execute($"DELETE FROM {table} WHERE day < $cutoff", ("$cutoff", Cutoff(DetailRetentionDays)));
+            _prunedDay = today;
+        }
+        catch (SqliteException)
+        {
+        }
+    }
+
     private const string RepoUrl = "https://github.com/hyeonjinyoon/hacker-news-paper";
 
     public IResult OpenRepo(HttpContext http)
@@ -740,7 +1066,7 @@ public sealed partial class SiteAnalytics : IDisposable
         var from = http.Request.Query["from"].ToString();
         var agent = http.Request.Headers.UserAgent.ToString();
         if (PublicAddress(http) is not null && IsPerson(agent) && http.Request.Cookies[CookieName] is { } id && IdPattern().IsMatch(id)
-            && from.Length <= 200 && PageType(from) is not "other")
+            && from.Length <= 200 && IsKnownPage(from))
         {
             try
             {
@@ -824,6 +1150,9 @@ public sealed partial class SiteAnalytics : IDisposable
             CREATE TABLE IF NOT EXISTS clicks (
                 day TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, host TEXT NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, kind, host)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS ui_clicks (
+                day TEXT NOT NULL, path TEXT NOT NULL, slot TEXT NOT NULL, part TEXT NOT NULL, target TEXT NOT NULL, count INTEGER NOT NULL,
+                PRIMARY KEY (day, path, slot, part, target)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS read_depth (
                 day TEXT NOT NULL, path TEXT NOT NULL, depth INTEGER NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, depth)) WITHOUT ROWID;
@@ -840,6 +1169,10 @@ public sealed partial class SiteAnalytics : IDisposable
                 day TEXT NOT NULL, outcome TEXT NOT NULL, country TEXT NOT NULL, tz TEXT NOT NULL, lang TEXT NOT NULL, agent TEXT NOT NULL,
                 count INTEGER NOT NULL,
                 PRIMARY KEY (day, outcome, country, tz, lang, agent)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS feed_fetches (
+                day TEXT NOT NULL, lang TEXT NOT NULL, fetcher TEXT NOT NULL, reader TEXT NOT NULL, kind TEXT NOT NULL, agent TEXT NOT NULL,
+                subscribers INTEGER, requests INTEGER NOT NULL, last_at INTEGER NOT NULL,
+                PRIMARY KEY (day, lang, fetcher)) WITHOUT ROWID;
             """);
         var columns = new HashSet<string>(StringComparer.Ordinal);
         using (var info = Command("PRAGMA table_info(visits)"))
@@ -870,8 +1203,7 @@ public sealed partial class SiteAnalytics : IDisposable
         foreach (var path in Directory.EnumerateFiles(directory, "????-??-??.txt"))
         {
             var day = Path.GetFileNameWithoutExtension(path);
-            var start = Day(day).ToDateTime(TimeOnly.MinValue);
-            var midnight = new DateTimeOffset(start, Kst.Zone.GetUtcOffset(start)).ToUnixTimeSeconds();
+            var midnight = Midnight(Day(day), Kst.Zone).ToUnixTimeSeconds();
             using (var transaction = _db.BeginTransaction())
             {
                 using var insert = Command("INSERT OR IGNORE INTO visits (day, visitor, first_at, last_at, views) VALUES ($day, $visitor, $at, $at, 1)",
@@ -920,4 +1252,13 @@ public sealed partial class SiteAnalytics : IDisposable
     private static string Today() => Kst.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static DateOnly Day(string date) => DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static DateTimeOffset Midnight(DateOnly day, TimeZoneInfo zone)
+    {
+        var start = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(start, zone.GetUtcOffset(start));
+    }
+
+    private static string KstDate(DateTimeOffset at) =>
+        TimeZoneInfo.ConvertTime(at, Kst.Zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
