@@ -1,8 +1,8 @@
 ---
 name: hn-paper-comments
-description: Translates the comments of a Hacker News Paper story page. Translates one story's HN comments (at most 30) from English into the one language it is given (Korean or Chinese), keeping the voice of each comment, and saves them to data/{lang}/{date}/{id}.comments.json. The hn-paper-update skill launches one per story and language, both languages at the same time.
+description: Translates the comments of a Hacker News Paper story page. Translates one story's HN comments (at most 30) from English into the one language it is given (Korean or Chinese), keeping the voice of each comment, and saves them to data/{lang}/{date}/{id}.comments.json. The hn-paper-update skill launches one per story, in Korean only while Chinese comment translation is paused (since 2026-12-17).
 tools: Read, Write, Bash
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 background: false
 hooks:

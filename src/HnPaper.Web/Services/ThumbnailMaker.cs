@@ -8,7 +8,7 @@ namespace HnPaper.Web.Services;
 /// 사이트는 이 파일이 있으면 원문 서버 대신 직접 제공한다(용량·대기 시간이 준다).
 /// 압축하지 못한 이미지(SVG, AVIF 등 디코딩할 수 없는 형식, WebP 한계 16383px을 넘는 이미지)는 건너뛰고, 사이트는 원본 주소를 그대로 쓴다.
 /// </summary>
-public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
+public sealed class ThumbnailMaker(HttpClient http, PaperOptions options, BrowserFetcher? browser = null)
 {
     public const int SmallWidth = 800;
     /// <summary>파일 이름에 붙는 형식 버전. 크기·품질 규칙을 바꾸면 올려서 브라우저·CDN에 캐시된 옛 이미지를 피한다.</summary>
@@ -22,6 +22,9 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
     private const double TransparentShare = 0.01;
     private static readonly SKColor[] Backings = [new(0xF4, 0xF4, 0xF4), new(0x1E, 0x1E, 0x1E)];
     private const int WideLogoLength = 600;
+    private int _fromBrowser;
+
+    public int FromBrowser => _fromBrowser;
 
     public async Task<(int Made, int Skipped)> MakeAllAsync(RawEdition edition, CancellationToken ct)
     {
@@ -42,6 +45,12 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
     {
         if (await DownloadAsync(story.Image!, ct) is { } downloaded && Make(date, story.Id, downloaded))
             return true;
+        if (browser is not null && Uri.TryCreate(story.Image, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            && await browser.FetchBytesAsync(uri, MaxDownloadBytes, ct) is { } opened && Make(date, story.Id, opened))
+        {
+            Interlocked.Increment(ref _fromBrowser);
+            return true;
+        }
         return ReadOlderVersion(date, story.Id) is { } older && Make(date, story.Id, older);
     }
 
@@ -157,7 +166,7 @@ public sealed class ThumbnailMaker(HttpClient http, PaperOptions options)
         return legible[1] > legible[0] ? Backings[1] : Backings[0];
     }
 
-    private static double Luminance(SKColor color)
+    internal static double Luminance(SKColor color)
     {
         static double Linear(byte channel)
         {

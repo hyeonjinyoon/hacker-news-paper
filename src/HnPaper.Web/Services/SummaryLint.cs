@@ -11,6 +11,7 @@ public static partial class SummaryLint
     private const int VeryManyComments = 200;
     private const int MaxReactionSentences = 2;
     private const int MaxFootnotes = 5;
+    private const int MaxIntroFootnotes = 1;
     private const int MinOwnLetters = 10;
     private const int MaxForeignLetters = 20;
 
@@ -35,13 +36,20 @@ public static partial class SummaryLint
             errors.Add($"{label}: the first line of the body must be a **bold one-line summary**.");
         else if (doc.OneLiner.Length < rules.MinOneLiner || doc.OneLiner.Length > rules.MaxOneLiner)
             errors.Add($"{label}: one-line summary is {doc.OneLiner.Length} characters ({rules.MinOneLiner}~{rules.MaxOneLiner}).");
+        else if (Sentences(doc.OneLiner).Count > 1)
+            warnings.Add($"{label}: one-line summary has {Sentences(doc.OneLiner).Count} sentences. Make it one sentence with one claim, and move the rest to the bullets.");
 
         if (!isSelfPost && !body.Contains(rules.Unreadable, StringComparison.Ordinal))
         {
             if (doc.IntroLength == 0)
                 errors.Add($"{label}: no intro paragraph after the one-line summary.");
             else if (doc.IntroLength > rules.MaxIntro)
-                errors.Add($"{label}: intro paragraph is {doc.IntroLength} characters (max {rules.MaxIntro}, about 2 sentences).");
+                errors.Add($"{label}: intro paragraph is {doc.IntroLength} characters (max {rules.MaxIntro}, 2–3 short sentences).");
+            var longIntro = doc.IntroSentences.Where(s => s.Length > rules.MaxIntroSentence).ToList();
+            if (longIntro.Count > 0)
+                warnings.Add($"{label}: intro sentences longer than {rules.MaxIntroSentence} characters: {longIntro.Count}. Split each into sentences of one point (e.g. {Clip(longIntro[0])}).");
+            if (doc.IntroFootnotes > MaxIntroFootnotes)
+                warnings.Add($"{label}: footnote markers in the intro paragraph: {doc.IntroFootnotes} (max {MaxIntroFootnotes}). Say the term in plain words there and footnote it in the bullet that uses it.");
             RequireSection(doc, label, rules.WhyHeading, 1, 3, errors);
             RequireSection(doc, label, rules.PointsHeading, 3, 6, errors);
             // 각주까지 세면 긴 기사에서 에이전트가 필요한 각주를 뺀다(2026-12-04호 1위: 본문 1,190자에 각주 4개를 달자 1,785자).
@@ -123,13 +131,15 @@ public static partial class SummaryLint
 
     private sealed record Section(string Heading, List<string> Bullets);
 
-    private sealed record Doc(string? OneLiner, int IntroLength, List<Section> Sections, List<string> Sentences, int BoldLines,
+    private sealed record Doc(string? OneLiner, int IntroLength, List<string> IntroSentences, int IntroFootnotes, List<Section> Sections, List<string> Sentences, int BoldLines,
         Dictionary<string, string> Footnotes, List<string> FootnoteRefs, bool OneLinerHasFootnote);
 
     private static Doc Parse(string body)
     {
         string? oneLiner = null;
         var introLength = 0;
+        var introSentences = new List<string>();
+        var introFootnotes = 0;
         var sections = new List<Section>();
         var sentences = new List<string>();
         var boldLines = 0;
@@ -189,11 +199,15 @@ public static partial class SummaryLint
             if (bullet.Success && sections.Count > 0)
                 sections[^1].Bullets.Add(StripMarks(text));
             else if (sections.Count == 0)
+            {
                 introLength += StripMarks(text).Length;
+                introSentences.AddRange(Sentences(StripMarks(text)));
+                introFootnotes += refs.Count;
+            }
             AddSentences(StripMarks(text), sentences);
         }
 
-        return new Doc(oneLiner, introLength, sections, sentences, boldLines, footnotes, footnoteRefs, oneLinerHasFootnote);
+        return new Doc(oneLiner, introLength, introSentences, introFootnotes, sections, sentences, boldLines, footnotes, footnoteRefs, oneLinerHasFootnote);
     }
 
     private static void AddSentences(string text, List<string> sentences)

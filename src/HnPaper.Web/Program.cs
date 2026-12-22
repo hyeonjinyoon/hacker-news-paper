@@ -12,7 +12,8 @@ using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
-if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate" or "read-page" or "og")
+if (args.Length > 0 && args[0] is "collect" or "collect-items" or "collect-thumbs" or "collect-icons" or "collect-fill" or "recollect" or "reuse" or "merge-comments" or "validate" or "read-page" or "og" or "validate-en"
+    or "semantic-check" or "semantic-index" or "semantic-search")
     return await Cli.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -24,6 +25,13 @@ builder.Services.AddSingleton<GradientLibrary>();
 builder.Services.AddSingleton<OgImageMaker>();
 builder.Services.AddSingleton<SiteUrl>();
 builder.Services.AddSingleton<SearchIndex>();
+builder.Services.AddSingleton(sp => new SemanticIndex(
+    sp.GetRequiredService<PaperOptions>(),
+    sp.GetRequiredService<EditionStore>(),
+    sp.GetRequiredService<ILogger<SemanticIndex>>(),
+    builder.Configuration["Paper:EmbeddingModel"],
+    enabled: builder.Configuration.GetValue("Paper:SemanticSearch", true)));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SemanticIndex>());
 builder.Services.AddSingleton<SiteAnalytics>();
 builder.Services.AddRateLimiter(o =>
 {
@@ -134,6 +142,23 @@ app.MapGet("/feed.xml", (HttpContext http, EditionStore store, SiteUrl site, OgI
     http.Response.Headers.CacheControl = "public, max-age=900";
     return Results.Bytes(bytes, "application/rss+xml; charset=utf-8",
         entityTag: new EntityTagHeaderValue($"\"{Convert.ToHexString(SHA256.HashData(bytes), 0, 8)}\""));
+});
+app.MapGet("/manifest.webmanifest", (HttpContext http) =>
+{
+    var lang = http.Language();
+    http.Response.Headers.CacheControl = "public, max-age=86400";
+    return Results.Json(new
+    {
+        name = "Hacker Newspaper",
+        short_name = "HN paper",
+        lang = lang.HtmlLang,
+        start_url = lang.Path("/"),
+        scope = "/",
+        display = "standalone",
+        background_color = "#ffffff",
+        theme_color = "#ffffff",
+        icons = new[] { new { src = "/apple-touch-icon.png", sizes = "180x180", type = "image/png" } },
+    }, contentType: "application/manifest+json");
 });
 app.MapGet("/robots.txt", (HttpContext http, SiteUrl site) =>
 {

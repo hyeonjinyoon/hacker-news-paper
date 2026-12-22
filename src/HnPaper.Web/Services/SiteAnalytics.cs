@@ -27,6 +27,7 @@ public sealed partial class SiteAnalytics : IDisposable
     // 이름·값을 바꾸면 거기도 바꿔야 한다.
     private static readonly KeyValuePair<string, object?> SelfTag = new("visitor.self", "1");
     private const string VisitorIdTag = "visitor.id";
+    private const string VisitorItem = "analytics.visitor";
 
     public const string BeaconPolicy = "beacon";
     private const int MaxBeaconBytes = 2048;
@@ -40,7 +41,7 @@ public sealed partial class SiteAnalytics : IDisposable
     private static readonly int VisitRetentionDays = (int)CookieLifetime.TotalDays;
     private const int DetailRetentionDays = 90;
     private static readonly string[] DetailTables =
-        ["page_views", "visitor_ips", "crawls", "searches", "not_found", "clicks", "ui_clicks", "read_depth", "active_time", "view_beacons", "feed_fetches"];
+        ["page_views", "visitor_ips", "crawls", "searches", "not_found", "clicks", "ui_clicks", "read_depth", "read_body", "active_time", "view_beacons", "feed_fetches"];
 
     private readonly EditionStore _store;
     private readonly byte[] _salt;
@@ -106,7 +107,7 @@ public sealed partial class SiteAnalytics : IDisposable
         _notFound = _meter.CreateCounter<long>("hnpaper.not_found", "{request}", "404 응답");
         _clicks = _meter.CreateCounter<long>("hnpaper.outbound.clicks", "{click}", "바깥 링크 클릭");
         _uiClicks = _meter.CreateCounter<long>("hnpaper.ui.clicks", "{click}", "링크·버튼을 누른 자리(ui.slot)·부분(ui.part)·간 곳(ui.target)");
-        _depth = _meter.CreateCounter<long>("hnpaper.read.depth", "{page}", "기사 페이지를 떠날 때까지 내려 본 정도(%)");
+        _depth = _meter.CreateCounter<long>("hnpaper.read.depth", "{page}", "기사 페이지를 떠날 때까지 내려 본 정도(%, read.depth = 댓글까지 기사 칸 전체, read.body = 본문 칸)");
         _active = _meter.CreateCounter<long>("hnpaper.active.time", "s", "탭이 보이고 마지막 입력 뒤 30초 안이던 시간");
         _env = _meter.CreateCounter<long>("hnpaper.visitors.env", "{visitor}", "방문자의 브라우저 시간대·언어(하루 한 번)");
         _unverified = _meter.CreateCounter<long>("hnpaper.unverified.renders", "{view}", "자바스크립트 확인 전 브라우저 요청");
@@ -193,6 +194,7 @@ public sealed partial class SiteAnalytics : IDisposable
         var self = person && (id is not null ? _owners.Contains(id) : IsSelf(http.Request));
         if (id is not null)
         {
+            http.Items[VisitorItem] = id;
             http.Response.OnStarting(() =>
             {
                 if (IsPage(http.Response))
@@ -273,7 +275,7 @@ public sealed partial class SiteAnalytics : IDisposable
                     RecordUi(path, beacon.Slot!, beacon.Part!, to, id, self);
                     return StatusCodes.Status204NoContent;
                 case "depth" when beacon.Depth is 0 or 25 or 50 or 75 or 100 && PageType(path) == "story":
-                    RecordDepth(path, beacon.Depth.Value, id, self);
+                    RecordDepth(path, beacon.Depth.Value, beacon.Body is 0 or 25 or 50 or 75 or 100 ? beacon.Body : null, id, self);
                     return StatusCodes.Status204NoContent;
                 // 브라우저는 한 번에 3600초까지만 보낸다(_Layout.cshtml).
                 case "active" when beacon.Seconds is >= 1 and <= 3600:
@@ -321,12 +323,13 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, string? Url, int? Depth, int? Seconds, string? Tz, string? Lang, bool? Wd, string? Ref,
-        string? Slot, string? Part, string? To);
+    private sealed record Beacon(string? T, string? Path, string? Kind, string? Host, string? Url, int? Depth, int? Body, int? Seconds, string? Tz, string? Lang, bool? Wd,
+        string? Ref, string? Slot, string? Part, string? To);
 
     private static readonly FrozenSet<string> UiSlots = FrozenSet.Create(StringComparer.Ordinal,
         "util", "logo", "gnb", "tools", "issue-nav", "hero", "subs", "side", "photo", "headlines", "briefs",
-        "grid-a", "list-a", "grid-b", "popular", "most-commented", "more", "rank", "footer-nav", "footer", "lang");
+        "grid-a", "list-a", "grid-b", "popular", "most-commented", "more", "rank", "footer-nav", "footer", "lang",
+        "welcome", "related");
     private static readonly FrozenSet<string> UiParts = FrozenSet.Create(StringComparer.Ordinal,
         "title", "thumb", "box", "comments", "link", "button", "menu");
 
@@ -967,14 +970,24 @@ public sealed partial class SiteAnalytics : IDisposable
         }, id, self));
     }
 
-    private void RecordDepth(string path, int depth, string id, bool self)
+    private void RecordDepth(string path, int depth, int? body, string id, bool self)
     {
         lock (_gate)
+        {
             Execute("""
                 INSERT INTO read_depth (day, path, depth, count) VALUES ($day, $path, $depth, 1)
                 ON CONFLICT (day, path, depth) DO UPDATE SET count = count + 1
                 """, ("$day", Today()), ("$path", path), ("$depth", depth));
-        _depth.Add(1, Mark(new TagList { { "page.path", path }, { "read.depth", depth } }, id, self));
+            if (body is { } b)
+                Execute("""
+                    INSERT INTO read_body (day, path, depth, count) VALUES ($day, $path, $depth, 1)
+                    ON CONFLICT (day, path, depth) DO UPDATE SET count = count + 1
+                    """, ("$day", Today()), ("$path", path), ("$depth", b));
+        }
+        var tags = new TagList { { "page.path", path }, { "read.depth", depth } };
+        if (body is { } value)
+            tags.Add("read.body", value);
+        _depth.Add(1, Mark(tags, id, self));
     }
 
     // Grafana 대시보드가 page.path·visitor.id로 독자별·기사별 활성 시간을 보인다.
@@ -1079,11 +1092,32 @@ public sealed partial class SiteAnalytics : IDisposable
         return Results.Redirect(RepoUrl);
     }
 
+    public bool VisitedBefore(HttpContext http, string day)
+    {
+        if (http.Request.Cookies[CookieName] is not { } id || !IdPattern().IsMatch(id))
+            return false;
+        try
+        {
+            lock (_gate)
+            {
+                using var select = Command("SELECT 1 FROM visits WHERE visitor = $visitor AND day < $day LIMIT 1", ("$visitor", id), ("$day", day));
+                return select.ExecuteScalar() is not null;
+            }
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
+    }
+
     // 내 기기도 기록은 그대로 하고 지표에 표시만 붙인다(빼는 건 대시보드가 한다). 사이트에 보이는 방문자 수는 일부러 내 기기도 센다.
+    public bool IsOwnerKey(string? text) =>
+        _ownerKey.Length > 0 && text is not null
+        && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(text.Trim().ToLowerInvariant()), Encoding.UTF8.GetBytes(_ownerKey.ToLowerInvariant()));
+
     public IResult Register(HttpContext http)
     {
-        var given = Encoding.UTF8.GetBytes(http.Request.Query["key"].ToString());
-        if (_ownerKey.Length == 0 || !CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(_ownerKey)))
+        if (!IsOwnerKey(http.Request.Query["key"].ToString()))
             return Results.NotFound();
         // 방문자 쿠키는 사이트 도메인에 붙어야 하므로 Cloudflare를 거친 요청만 받는다.
         if (PublicAddress(http) is not { } address)
@@ -1154,6 +1188,9 @@ public sealed partial class SiteAnalytics : IDisposable
                 day TEXT NOT NULL, path TEXT NOT NULL, slot TEXT NOT NULL, part TEXT NOT NULL, target TEXT NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, slot, part, target)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS read_depth (
+                day TEXT NOT NULL, path TEXT NOT NULL, depth INTEGER NOT NULL, count INTEGER NOT NULL,
+                PRIMARY KEY (day, path, depth)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS read_body (
                 day TEXT NOT NULL, path TEXT NOT NULL, depth INTEGER NOT NULL, count INTEGER NOT NULL,
                 PRIMARY KEY (day, path, depth)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS active_time (

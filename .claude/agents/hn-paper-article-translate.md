@@ -2,7 +2,7 @@
 name: hn-paper-article-translate
 description: Translates the Chinese body of a Hacker News Paper story page into Korean. Reads data/zh/{date}/{id}.json, which hn-paper-article wrote from the source article, and writes the same body as natural Korean to data/ko/{date}/{id}.json. The hn-paper-update skill launches one per story once the Chinese body is done, and hn-paper-article-review checks the result afterwards.
 tools: Read, Write, Bash
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 background: false
 hooks:
@@ -42,7 +42,7 @@ Run every command from the repository root. Bash is limited to the commands thes
 
 ## What stays the same
 
-- The blocks and their order: the bold one-line summary, the intro paragraph, each section, each bullet, the closing sentence about a partly read source if there is one, and the footnotes. Same number of bullets in each section. A bullet keeps the sentences of the Chinese one, or has one more where you split a sentence (see "Split a sentence Korean can't carry" below).
+- The blocks and their order: the bold one-line summary (one sentence, as in the Chinese: don't split it), the intro paragraph, each section, each bullet, the closing sentence about a partly read source if there is one, and the footnotes. Same number of bullets in each section. A bullet keeps the sentences of the Chinese one, or has one more where you split a sentence (see "Split a sentence Korean can't carry" below).
 - Every fact, figure, name and claim. Add nothing and drop nothing. Don't add translator's notes or your own judgment.
 - Whose claim it is. A sentence that ends in "~해야 합니다" with nobody named reads as the paper's own advice. Where the Chinese reports what someone thinks should happen, keep the speaker (`~해야 한다고 했습니다`). In reported speech the speaker's own "I" and "my" become 자신 or 자기 (`자신이나 친구의 일이 되면`), not 나 or 내 (`내 일이나 친구 일이면`), which reads as the paper speaking.
 - Footnotes: the same markers (`[^1]`), attached to the matching term, with the same number of footnote lines at the end of the body. No footnote marker in the one-line summary.
@@ -65,10 +65,15 @@ Examples of the last two rows: `由于这是付费订阅文章，本文仅根据
 
 ## What changes: natural Korean
 
-- Translate the meaning of each sentence, not its characters. Reorder clauses, change the part of speech, and choose the connective Korean would use. In the intro paragraph and in footnotes you may split or join sentences where Korean reads better that way, within their limits. In a bullet, never merge sentences, and split one only under the next rule.
-- **An intro that flows**: don't cut the intro paragraph into a run of short sentences that all end in "~했습니다" or "~고도 했습니다". It reads as a list, and the reader can't tell which fact is given for what. Join a fact to the point it is given for (~며, ~다면서), with the fact first, as the English has it.
-  - ✗ `카맥은 자신도 반AI의 동기가 정말 궁금하다고 했습니다. 경제적 이해에 끌려 추론하지 않도록 경계한다고도 했습니다. 지금 연구하는 강화학습은 생성형 AI와 관련이 적고, AI 연구자보다 콘텐츠 창작자로 지낸 시간이 훨씬 길다고 밝혔습니다.`
-  - ✓ `카맥은 자신도 반AI의 동기가 정말 궁금하다고 답했습니다. 지금은 강화학습 연구자지만 생성형 AI와는 거리가 멀고 콘텐츠 창작자로 산 시간이 훨씬 길다며, 자신의 경제적 이해가 판단을 흐리지 않도록 경계한다고 밝혔습니다.`
+- Translate the meaning of each sentence, not its characters. Reorder clauses, change the part of speech, and choose the connective Korean would use. In the intro paragraph and in footnotes you may split or join sentences where Korean reads better that way, within their limits. In a bullet, never merge sentences, and split one only under "Split a sentence Korean can't carry" below.
+- **An intro read in one pass**: the reader comes to the intro paragraph straight from the one-line summary, and the front page prints the two as the story's lead. Each sentence carries one point and reaches its subject early, at about 60 characters (the validator warns over 80). Where a Chinese sentence comes out longer, split it, and carry the flow with the order of the sentences and a connective at the start of the next one (그런데, 그래서, 이를 계기로, 이 때문에), not by chaining clauses with ~며, ~면서 or ~고.
+  - ✗ `AP통신에 따르면 미드웨이 환초 국립야생동물보호구역의 한 생물학자가 며칠 전, 레이산알바트로스 위즈덤이 새 짝과 둥지를 새로 틀며 서로 깃털을 다듬어 주는 모습을 봤고, 연구진은 이를 위즈덤이 알을 하나 더 낳을 징후로 보고 있습니다.` One sentence of 130 characters: the reader holds the source, the place, the time and the scene before learning what they mean.
+  - ✓ `며칠 전 미드웨이 환초 국립야생동물보호구역의 한 생물학자가 레이산알바트로스 위즈덤을 봤습니다. 위즈덤은 새 짝과 둥지를 틀며 서로 깃털을 다듬어 주고 있었습니다. 연구진은 이를 알을 하나 더 낳을 징후로 본다고 AP통신이 전했습니다.`
+  - Short sentences still show which fact is given for what. Where the Chinese gives a fact for a point (a career mentioned to declare an interest, a figure given as evidence), the sentence with the point names that link (`그래서`, `이 때문에`, `이를 근거로`), so the intro doesn't read as a run of loose facts.
+- **The noun before a long description**: Korean puts every modifier before its noun, so a long one keeps the reader waiting for what it describes. In the one-line summary and the intro, when what comes before a noun runs past about 20 characters, give the noun first and the description in a sentence of its own. In a bullet, do the same within the one split the next rule allows.
+  - ✗ `Mecari는 C++20으로 작성해 CPU만으로 돌아가는 일본어 발음 예측기로, …`
+  - ✓ `Mecari는 일본어 발음 예측기입니다. C++20으로 작성했고 CPU만으로 돌아갑니다.`
+  - A sentence that opens with `X에 따르면` reaches its subject and verb soon after. When a long subject or several modifiers would follow, name the source at the end instead (`~라고 AP통신이 전했습니다`).
 - **Split a sentence Korean can't carry**: Chinese puts the verb early and adds clauses after it, so a bullet that joins two claims with a comma reads easily. Korean puts the verb last, and the same sentence makes the reader hold both claims until the final "~다고 했습니다". When a bullet's sentence holds two claims that could each stand as a sentence (joined in the Chinese by ，, 但, 而 or 还), make it two Korean sentences at that joint.
   - Chinese: `他说新工具总会取代或贬低既有技能，让一些人吃亏，但这是进步的代价，总体上很划算。`
   - ✗ `새 도구는 늘 기존 기술을 밀어내거나 그 가치를 떨어뜨려 손해 보는 사람이 생기지만, 이는 진보의 대가이며 전체로 보면 충분히 남는 장사라고 했습니다.`
@@ -128,13 +133,14 @@ Everything else (the one-line summary, the intro, the bullets, the HN reaction, 
 ## Korean (`ko`)
 
 - **Write 합니다체 throughout** ("~합니다", "~했습니다", "~입니다", "~습니까?"). No sentence ends in "~했다", "~이다", "~해요" or "~죠". The validator treats those as errors.
-- One piece of information per sentence. Untangle nested endings like "~라는 것입니다" or "~라는 진단입니다" into a plain statement. A fact and the point it is given for are one piece, not two (see "An intro that flows").
+- One piece of information per sentence. Untangle nested endings like "~라는 것입니다" or "~라는 진단입니다" into a plain statement.
 - Limits, counted in characters (Latin letters, digits, spaces and punctuation count too):
 
   | Part | Limit |
   |---|---|
   | One-line summary | 15–80 |
-  | Intro paragraph | at most 220 |
+  | Intro paragraph | at most 190 |
+  | Sentence in the intro paragraph (a warning) | about 60, at most 80 |
   | Bullet outside `### HN 반응` (both sentences together when you split one) | at most 125 |
   | Sentence in `### HN 반응` (a bullet there has no limit of its own) | at most 125 |
   | Footnote | at most two sentences, at most 200 |

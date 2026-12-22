@@ -1,6 +1,7 @@
 @page "/{date}/{id:long}"
 @model StoryModel
 @inject OgImageMaker OgImages
+@inject IWebHostEnvironment Env
 @{
     var e = Model.Edition;
     var s = Model.Story;
@@ -194,9 +195,9 @@
 
       <aside class="unfurl linkbox" aria-label="@t.OriginalLink">
         <p class="unfurl-site">
-          @if (Uri.TryCreate(s.SourceUrl, UriKind.Absolute, out var source))
+          @if (Model.SourceIcon is { } icon)
           {
-            <img src="https://@source.Host/favicon.ico" alt="" width="16" height="16" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">
+            <img src="@icon" alt="" width="16" height="16" loading="lazy">
           }
           <span>@s.Raw.Site</span>
         </p>
@@ -207,6 +208,50 @@
         }
       </aside>
     </div>
+
+    @if (Model.ShowWelcome)
+    {
+      <div class="welcome" data-ui="welcome" data-always="@(Env.IsDevelopment() ? "true" : "false")" hidden>
+        <h2>@t.WelcomeTitle</h2>
+        <p>@t.Welcome</p>
+        <p class="welcome-actions"><a href="@lang.Path("/")">@t.WelcomeFrontPage</a></p>
+      </div>
+    }
+    <script>
+    (() => {
+      const welcome = document.querySelector('.welcome');
+      if (!welcome) return;
+      const key = 'hnp-welcome-seen';
+      if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return;
+      try {
+        if (welcome.dataset.always !== 'true') {
+          if (new URLSearchParams(location.search).has('welcome')) localStorage.removeItem(key);
+          else if (localStorage.getItem(key)) return;
+        }
+      } catch (e) {
+        return;
+      }
+      const markSeen = () => {
+        try {
+          localStorage.setItem(key, '1');
+        } catch (e) {}
+      };
+      welcome.hidden = false;
+      let timer;
+      const observer = new IntersectionObserver(([entry]) => {
+        clearTimeout(timer);
+        if (entry.intersectionRatio < 0.6) return;
+        timer = setTimeout(() => {
+          markSeen();
+          observer.disconnect();
+        }, 2000);
+      }, { threshold: 0.6 });
+      observer.observe(welcome);
+      welcome.addEventListener('click', e => {
+        if (e.target.closest('a')) markSeen();
+      });
+    })();
+    </script>
 
     <section class="comments" id="comments">
       @* 제목란과 같은 수(s.Raw.Comments)를 쓴다. item은 기사별 파일의 시각으로만 캐시돼서, 1면 수집본만 바뀌면 옛 수가 남는다. *@
@@ -282,6 +327,19 @@
       <section class="notes" aria-labelledby="notes-head">
         <h2 id="notes-head">@t.Footnotes</h2>
         <div class="md">@notes</div>
+      </section>
+    }
+
+    @if (Model.Related.Count > 0)
+    {
+      <section class="story-related" data-ui="related" aria-labelledby="related-head">
+        <div class="sec-head"><h2 id="related-head">@t.RelatedStories</h2></div>
+        <ul class="ranking plain">
+          @foreach (var r in Model.Related)
+          {
+            <li class="linkbox"><div><h3><a href="@r.Href">@r.Title</a></h3><p class="pts">@DateOnly.ParseExact(r.Date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).ToString(t.ShortDateEdition, lang.Culture)</p></div></li>
+          }
+        </ul>
       </section>
     }
 

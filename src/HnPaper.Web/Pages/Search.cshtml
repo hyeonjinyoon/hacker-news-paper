@@ -15,9 +15,9 @@
   <form class="search-form" action="@lang.Path("/search")" method="get" role="search">
     <input type="search" name="q" value="@q" placeholder="@t.SearchPlaceholder" aria-label="@t.SearchQuery"
            maxlength="@SearchIndex.MaxQueryLength" autocomplete="off" enterkeyhint="search" autofocus="@(q.Length == 0)">
-    @if (Model.Recent)
+    @if (SearchModel.SortValue(Model.Sort) is { } sortValue)
     {
-      <input type="hidden" name="sort" value="recent">
+      <input type="hidden" name="sort" value="@sortValue">
     }
     <button type="submit" aria-label="@t.Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></svg></button>
   </form>
@@ -26,16 +26,20 @@
   {
     <div class="sec-head">
       <h2>@t.SearchResults <span class="count">@string.Format(t.ResultCount, r.Total)</span></h2>
-      @if (r.Total > 1)
+      @if (r.Total + r.Related + r.KeywordTotal > 0)
       {
         <nav class="sort" aria-label="@t.Sort">
-          <a href="@Model.Link(1, false)" aria-current="@(Model.Recent ? null : "true")">@t.ByRelevance</a>
-          <a href="@Model.Link(1, true)" aria-current="@(Model.Recent ? "true" : null)">@t.ByDate</a>
+          @if (Model.CanRelevance)
+          {
+            <a href="@Model.Link(1, SearchSort.Relevance)" aria-current="@(Model.Sort == SearchSort.Relevance ? "true" : null)">@t.ByRelevance</a>
+          }
+          <a href="@Model.Link(1, SearchSort.Accuracy)" aria-current="@(Model.Sort == SearchSort.Accuracy ? "true" : null)">@t.ByAccuracy</a>
+          <a href="@Model.Link(1, SearchSort.Recent)" aria-current="@(Model.Sort == SearchSort.Recent ? "true" : null)">@t.ByDate</a>
         </nav>
       }
     </div>
 
-    @if (r.Terms.Where(t => t.Similar is { Count: > 0 }).ToList() is { Count: > 0 } corrected)
+    @if (Model.Sort != SearchSort.Relevance && r.Terms.Where(t => t.Similar is { Count: > 0 }).ToList() is { Count: > 0 } corrected)
     {
       <p class="search-note">
         @for (var i = 0; i < corrected.Count; i++)
@@ -45,34 +49,49 @@
       </p>
     }
 
-    @if (r.Total == 0)
+    @if (Model.Sort == SearchSort.Relevance && r.Total == 0 && r.KeywordTotal > 0)
+    {
+      <p class="search-empty">@string.Format(t.NoCloseStories, q) <a href="@Model.Link(1, SearchSort.Accuracy)">@string.Format(t.SeeKeywordHits, r.KeywordTotal)</a></p>
+    }
+    else if (r.Total == 0 && r.Related == 0)
     {
       <p class="search-empty">@string.Format(t.NoResults, q)</p>
     }
     else
     {
-      <ol class="results">
-        @foreach (var hit in r.Hits)
+      @if (r.Total == 0)
+      {
+        <p class="search-note">@string.Format(t.OnlyRelated, q)</p>
+      }
+      @foreach (var group in r.Hits.GroupBy(h => h.Related))
+      {
+        if (group.Key)
         {
-          var s = hit.Story;
-          <li class="linkbox">
-            <partial name="_Thumb" model="s" />
-            <div>
-              <p class="edition"><span>@string.Format(t.Edition, s.Date)</span><span>@string.Format(t.Rank, s.Raw.Rank)</span></p>
-              <h3><a href="@s.Href">@SearchIndex.Mark(hit.Title, r.Terms)</a></h3>
-              @if (hit.Original != hit.Title)
-              {
-                <p class="en">@SearchIndex.Mark(hit.Original, r.Terms)</p>
-              }
-              @if (hit.Snippet.Length > 0)
-              {
-                <p class="snippet">@SearchIndex.Mark(hit.Snippet, r.Terms)</p>
-              }
-              <partial name="_Meta" model="new Meta(s)" />
-            </div>
-          </li>
+          <h2 class="related-head">@t.RelatedStories <span class="count">@string.Format(t.ResultCount, r.Related)</span></h2>
         }
-      </ol>
+        <ol class="results">
+          @foreach (var hit in group)
+          {
+            var s = hit.Story;
+            <li class="linkbox">
+              <partial name="_Thumb" model="s" />
+              <div>
+                <p class="edition"><span>@string.Format(t.Edition, s.Date)</span><span>@string.Format(t.Rank, s.Raw.Rank)</span></p>
+                <h3><a href="@s.Href">@SearchIndex.Mark(hit.Title, r.Terms)</a></h3>
+                @if (hit.Original != hit.Title)
+                {
+                  <p class="en">@SearchIndex.Mark(hit.Original, r.Terms)</p>
+                }
+                @if (hit.Snippet.Length > 0)
+                {
+                  <p class="snippet">@SearchIndex.Mark(hit.Snippet, r.Terms)</p>
+                }
+                <partial name="_Meta" model="new Meta(s)" />
+              </div>
+            </li>
+          }
+        </ol>
+      }
 
       @if (r.PageCount > 1)
       {

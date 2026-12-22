@@ -173,6 +173,10 @@ header.compact .tools svg{width:20px;height:20px}
 .results .snippet{margin-top:8px;font-size:14.5px;line-height:1.65;color:var(--sub);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 mark{background:var(--hl);color:var(--fg);font-weight:700;padding:0 1px;border-radius:2px}
 .search-empty{padding:48px 0;text-align:center;color:var(--muted)}
+.search-empty a{color:var(--fg);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.related-head{padding:14px 0;border-bottom:1px solid var(--line);font-size:19px;font-weight:800;letter-spacing:-.03em}
+.results + .related-head{margin-top:36px}
+.related-head .count{margin-left:6px;font-size:15px;font-weight:600;color:var(--muted)}
 .pager{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;margin-top:28px;font-size:14.5px}
 .pager a,.pager strong{min-width:36px;padding:6px 8px;text-align:center}
 .pager strong{background:var(--fg);color:var(--bg)}
@@ -237,11 +241,14 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .aside .box+.box{margin-top:0}
 }
 @media (max-width:720px){
-  .logo{font-size:30px}
+  .util{display:none}
+  .masthead{padding:12px 0 0;row-gap:12px;border-bottom-width:2px}
+  .logo{font-size:25px}
+  .gnb{justify-content:space-between;padding:10px 0 11px;border-top:1px solid var(--line)}
   header.compact .logo{font-size:22px}
   header.compact .masthead{padding:14px 0 13px}
   .gnb a[href$="#top"]{display:none}
-  .top{padding-top:22px}
+  .top{padding-top:18px}
   .issue-nav{gap:8px;padding:4px 0}
   .issue-nav time{font-size:16px}
   .issue-nav a{justify-content:center;width:40px;height:40px;color:var(--fg)}
@@ -249,8 +256,10 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .issue-nav .next{margin-right:-15px}
   .issue-nav svg{width:22px;height:22px}
   .issue-nav a span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .hero h1{font-size:27px;margin:0 0 16px}
+  .hero h1{font-size:23px;line-height:1.4;margin:0 0 14px}
   .hero-body,.subs,.textlist,.fulllist,.briefs{grid-template-columns:minmax(0,1fr)}
+  .side{padding-top:16px;margin-top:16px;gap:20px}
+  .subs{padding-top:20px;margin-top:20px;gap:20px}
   .sub{grid-template-columns:128px minmax(0,1fr);gap:14px}
   .card{grid-template-columns:128px minmax(0,1fr);column-gap:14px}
   .sub h3,.card h3{font-size:16.5px}
@@ -277,6 +286,7 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .results h3{font-size:16.5px}
   .results .snippet{font-size:14px}
   .search .sec-head h2{font-size:20px}
+  .related-head{font-size:17px}
 }
 
 .story-page{display:grid;grid-template-columns:minmax(0,232px) 684px 300px;grid-template-areas:". head ." ". main right";column-gap:32px;row-gap:26px;justify-content:center;padding:32px 0 56px}
@@ -357,6 +367,16 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .unfurl h3{margin-top:4px;font-size:17px;font-weight:700;line-height:1.45;color:var(--fg)}
 .unfurl-desc{margin-top:4px;font-size:15px;line-height:1.6;color:var(--sub);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
+.story-related .sec-head{margin-bottom:12px}
+.story-related .sec-head h2{font-size:20px;font-weight:700;letter-spacing:-.02em}
+.ranking.plain li{grid-template-columns:minmax(0,1fr)}
+.story-related{margin-top:40px;padding-top:20px;border-top:1px solid var(--line)}
+.welcome{margin-top:40px;padding:26px 28px;background:var(--ph);border-top:3px solid var(--rule)}
+.welcome h2{font-size:24px;font-weight:800;letter-spacing:-.03em;line-height:1.35}
+.welcome p{margin-top:10px;font-size:17px;line-height:1.7;color:var(--sub)}
+.welcome .welcome-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.welcome-actions a{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border:1px solid var(--rule);background:var(--fg);color:var(--bg);font-size:16px;font-weight:700}
+
 .comments{margin-top:40px;padding-top:28px;border-top:3px solid var(--rule)}
 .comments .notice{margin:0 0 12px}
 .comment{margin-left:calc(min(var(--depth), 8) * 22px);padding:14px 0 14px 14px;border-left:2px solid var(--line);border-top:1px solid var(--line)}
@@ -398,6 +418,9 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .comment{margin-left:calc(min(var(--depth), 6) * 12px);padding-left:10px}
   .story-nav{grid-template-columns:1fr 1fr}
   .story-nav .home{grid-column:1/-1;order:3;text-align:center}
+  .welcome{padding:22px 20px}
+  .welcome h2{font-size:22px}
+  .welcome p{font-size:16.5px}
 }
 
 @media (max-width:1311px){

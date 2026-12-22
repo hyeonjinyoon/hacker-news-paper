@@ -71,7 +71,7 @@ public static class TranslationReuse
 
         // 댓글: 지금 수집본에 있는 댓글마다 이 호 → 최근 호 순서로 번역을 찾고, 수집본 순서로 다시 쓴다.
         int commentsKept = 0, commentsCarried = 0, commentsMissing = 0;
-        foreach (var story in stories)
+        foreach (var story in lang.TranslatesComments ? stories : [])
         {
             if (TryRead<RawItem>(options.RawItemPath(date, story.Id)) is not { } item)
                 continue;

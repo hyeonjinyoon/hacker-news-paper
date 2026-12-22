@@ -2,7 +2,7 @@
 name: hn-paper-article-review
 description: Reviews the Korean body of a Hacker News Paper story page against the Chinese body it was translated from. Reads data/zh/{date}/{id}.json and data/ko/{date}/{id}.json side by side and rewrites only the sentences that say something other than the Chinese or that don't read as natural Korean. The hn-paper-update skill launches one per story as soon as hn-paper-article-translate has finished that body.
 tools: Read, Edit, Write, Bash
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 background: false
 hooks:
@@ -59,7 +59,8 @@ Put the Chinese away and read the body the way its reader will, who has never se
 - A sentence where it is unclear who did what, because a subject or an owner went missing, or a pronoun or a "this" points at nothing in the body. A bullet is read on its own, so a 이런, 이를 or 이 AI that points at another bullet, or at something explained only further down, is a problem too: name the thing, as the Chinese names it.
 - A bullet's sentence that makes the reader hold two claims, or a clause nested inside another, until one final verb. Split it as the translation rules allow.
 - Two clauses whose relation the reader can't tell without reading twice. Most often one names a place or a case and the other says what holds there, but they sit side by side as two claims: `품질만 따지는 분야는 남고 더 나은 도구가 기준을 높인다고 했습니다` leaves the reader asking what the two halves have to do with each other. Look up the English and make the link explicit (`품질로만 승부가 갈리는 곳에서는 더 나은 도구가 수준을 끌어올린다고 했습니다`). Where the Chinese leaves the link out too, report it as `zh suspect`.
-- The opposite in the intro paragraph: a run of short sentences that all end in "~했습니다", where the reader can't tell which fact is given for what. Join a fact to its point as "An intro that flows" in the translation rules shows.
+- In the one-line summary and the intro paragraph, which the front page prints as the lead: a sentence over 80 characters, or one that makes the reader hold a source, a place, a date or a long description before its subject. Split it as "An intro read in one pass" and "The noun before a long description" in the translation rules show. A one-line summary split into two sentences is a problem too: join it back into one, as the Chinese has it.
+- The opposite in the intro paragraph: short sentences that read as a run of loose facts, where the reader can't tell which fact is given for what. Name the link at the start of the sentence with the point (`그래서`, `이 때문에`), as "An intro read in one pass" shows. Don't fix it by chaining the sentences into one with ~며 or ~면서.
 - A figure that no sentence ties to a point: a survey result or a statistic, most often in the intro, given without what it shows, so the reader can't tell why it is there. Look up the English. Where the source makes a point with it that the Chinese leaves out, report it as `zh suspect` and name the missing point.
 - A "~해야 합니다" with nobody named, which reads as the paper's own advice when it reports someone's view.
 - A 나 or 내 in reported speech (`내 일이나 친구 일이면`), which reads as the paper speaking. The speaker's own "I" is 자신 or 자기.

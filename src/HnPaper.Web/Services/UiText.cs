@@ -83,6 +83,9 @@ public sealed record UiText
     public required string NextStory { get; init; }
     public required string ToFrontPage { get; init; }
     public required string OtherStoriesInEdition { get; init; }
+    public required string WelcomeTitle { get; init; }
+    public required string Welcome { get; init; }
+    public required string WelcomeFrontPage { get; init; }
 
     public required string Search { get; init; }
     public required string SearchPlaceholder { get; init; }
@@ -91,11 +94,16 @@ public sealed record UiText
     public required string ResultCount { get; init; }
     public required string Sort { get; init; }
     public required string ByRelevance { get; init; }
+    public required string ByAccuracy { get; init; }
     public required string ByDate { get; init; }
     public required string CorrectedBefore { get; init; }
     public required string CorrectedMiddle { get; init; }
     public required string CorrectedAfter { get; init; }
     public required string NoResults { get; init; }
+    public required string OnlyRelated { get; init; }
+    public required string NoCloseStories { get; init; }
+    public required string SeeKeywordHits { get; init; }
+    public required string RelatedStories { get; init; }
     public required string ResultPages { get; init; }
     public required string PrevPage { get; init; }
     public required string NextPage { get; init; }
@@ -193,6 +201,9 @@ public sealed record UiText
         NextStory = "다음 기사",
         ToFrontPage = "1면으로",
         OtherStoriesInEdition = "이 호의 다른 기사",
+        WelcomeTitle = "처음 오셨나요?",
+        Welcome = "이곳은 Hacker News를 한국어로 읽는 아침 신문입니다. 전 세계 개발자들이 모이는 Hacker News에서 전날 화제가 된 글 30개를 요약하고 댓글까지 번역해, 매일 아침 새로운 기사를 발행합니다.",
+        WelcomeFrontPage = "오늘 1면 보기",
 
         Search = "검색",
         SearchPlaceholder = "기사 제목이나 내용으로 검색",
@@ -200,12 +211,17 @@ public sealed record UiText
         SearchResults = "검색 결과",
         ResultCount = "{0}건",
         Sort = "정렬",
-        ByRelevance = "정확도순",
+        ByRelevance = "관련도순",
+        ByAccuracy = "정확도순",
         ByDate = "최신순",
         CorrectedBefore = "",
         CorrectedMiddle = " 대신 ",
         CorrectedAfter = " 검색 결과입니다.",
         NoResults = "‘{0}’에 맞는 기사가 없습니다. 다른 낱말이나 영어 원제로 찾아보세요.",
+        OnlyRelated = "‘{0}’에 맞는 기사는 없지만, 내용이 비슷한 기사가 있습니다.",
+        NoCloseStories = "내용이 ‘{0}’에 가까운 기사는 없습니다.",
+        SeeKeywordHits = "낱말이 들어간 기사 {0}건을 정확도순으로 보기",
+        RelatedStories = "비슷한 기사",
         ResultPages = "검색 결과 쪽",
         PrevPage = "← 이전",
         NextPage = "다음 →",
@@ -301,6 +317,9 @@ public sealed record UiText
         NextStory = "下一篇",
         ToFrontPage = "返回头版",
         OtherStoriesInEdition = "本期其他文章",
+        WelcomeTitle = "第一次来吗？",
+        Welcome = "这里是用中文读 Hacker News 的晨报。我们把全球开发者聚集的 Hacker News 上前一天最热门的 30 篇文章整理成中文摘要并翻译评论，每天早晨发布新文章。",
+        WelcomeFrontPage = "查看今日头版",
 
         Search = "搜索",
         SearchPlaceholder = "按文章标题或内容搜索",
@@ -309,11 +328,16 @@ public sealed record UiText
         ResultCount = "{0} 条",
         Sort = "排序",
         ByRelevance = "按相关度",
+        ByAccuracy = "按匹配度",
         ByDate = "按时间",
         CorrectedBefore = "已将",
         CorrectedMiddle = "更正为",
         CorrectedAfter = "进行搜索。",
         NoResults = "没有找到与“{0}”相关的文章。请换个词，或用英文原标题试试。",
+        OnlyRelated = "没有找到与“{0}”直接匹配的文章，但有内容相近的文章。",
+        NoCloseStories = "没有与“{0}”内容相近的文章。",
+        SeeKeywordHits = "按匹配度查看含有该词的 {0} 条结果",
+        RelatedStories = "相似文章",
         ResultPages = "搜索结果分页",
         PrevPage = "← 上一页",
         NextPage = "下一页 →",

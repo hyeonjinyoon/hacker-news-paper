@@ -9,7 +9,7 @@ namespace HnPaper.Web.Services;
 /// 데이터 폴더 위치. 설정(Paper:DataDirectory, 환경 변수 Paper__DataDirectory)이 없으면
 /// 저장소 루트의 data/를 쓴다.
 /// </summary>
-public sealed record PaperOptions(string DataDirectory)
+public sealed partial record PaperOptions(string DataDirectory)
 {
     public string RawDirectory => Path.Combine(DataDirectory, "raw");
     public string LangDirectory(Lang lang) => Path.Combine(DataDirectory, lang.Code);
@@ -23,6 +23,8 @@ public sealed record PaperOptions(string DataDirectory)
     public string CommentsPath(Lang lang, string date, long id) => Path.Combine(LangDirectory(lang), date, id + ".comments.json");
     // hn-paper-comments가 새로 번역한 댓글만 잠깐 담는 파일. merge-comments가 댓글 번역본에 합치고 지운다.
     public string NewCommentsPath(Lang lang, string date, long id) => Path.Combine(LangDirectory(lang), date, id + ".comments.new.json");
+    public string EnglishDirectory => Path.Combine(DataDirectory, "en");
+    public string EnglishBodyPath(string date, long id) => Path.Combine(EnglishDirectory, date, id + ".json");
 
     // WebP로 압축해 저장한 대표 이미지: 원본 크기는 data/img/{date}/{id}-{버전}.webp, 1면 썸네일은 {id}-{폭}-{버전}.webp.
     // 사이트는 /thumbs/로 제공한다. 형식 버전이 파일 이름에 들어 있어, 규칙을 바꾸면 주소도 바뀌고 캐시된 옛 이미지가 쓰이지 않는다.
@@ -32,6 +34,20 @@ public sealed record PaperOptions(string DataDirectory)
         width is null ? $"{id}-{ThumbnailMaker.Version}.webp" : $"{id}-{width}-{ThumbnailMaker.Version}.webp";
     public string OgPath(Lang lang, string date, long id, string key) => Path.Combine(ThumbDirectory, date, OgFilePrefix(lang, id) + key + ".jpg");
     public static string OgFilePrefix(Lang lang, long id) => lang.IsDefault ? $"{id}-og-" : $"{id}-og-{lang.Code}-";
+
+    public string IconDirectory => Path.Combine(ThumbDirectory, "icons");
+    public string IconPath(string host) => Path.Combine(IconDirectory, host + ".png");
+    public string IconMissPath(string host) => Path.Combine(IconDirectory, host + ".none");
+    public static string IconUrl(string host) => $"/thumbs/icons/{host}.png";
+    public static string? IconHost(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+        && uri.IdnHost.ToLowerInvariant() is var host && HostName().IsMatch(host) ? host : null;
+
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")]
+    private static partial Regex HostName();
+
+    public string ModelDirectory(string model) => Path.Combine(DataDirectory, "models", model);
+    public string VectorDirectory(string model) => Path.Combine(DataDirectory, "vec", model);
 
     public static PaperOptions Resolve(string? configured)
     {

@@ -41,6 +41,8 @@ public sealed class Lang
 
     public bool IsDefault => ReferenceEquals(this, Ko);
 
+    public bool TranslatesComments => !ReferenceEquals(this, Zh);
+
     public string Path(string path) => IsDefault ? path : path == "/" ? Prefix : Prefix + path;
 
     public static Lang? Find(string? code) => All.FirstOrDefault(l => l.Code == code);

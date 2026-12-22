@@ -7,6 +7,7 @@ import sys
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 DATE = r"\d{4}-\d{2}-\d{2}"
 BODY = (re.compile(rf"data/[a-z]{{2}}/{DATE}/\d+\.json"), "data/<lang>/<date>/<id>.json")
+EN_BODY = (re.compile(rf"data/en/{DATE}/\d+\.json"), "data/en/<date>/<id>.json")
 NEW_COMMENTS = (re.compile(rf"data/[a-z]{{2}}/{DATE}/\d+\.comments\.new\.json"), "data/<lang>/<date>/<id>.comments.new.json")
 PAGE_TEXT = re.compile(r"\.build/read-page/[\w.-]+\.txt")
 SOURCE_NOTE = (re.compile(r"\.build/read-page/\d+\.txt"), ".build/read-page/<id>.txt")
@@ -18,6 +19,7 @@ RULES = {
     "hn-paper-article-translate": {"commands": {"validate"}, "write": [BODY]},
     "hn-paper-article-review": {"commands": {"validate"}, "write": [BODY]},
     "hn-paper-comments": {"commands": {"merge-comments", "validate"}, "write": [NEW_COMMENTS]},
+    "hn-paper-article-english": {"commands": {"validate-en"}, "write": [EN_BODY]},
 }
 
 DOTNET = ["dotnet", "run", "--project", "src/HnPaper.Web", "--"]

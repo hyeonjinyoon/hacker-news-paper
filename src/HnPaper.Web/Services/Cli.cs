@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Numerics.Tensors;
 using HnPaper.Web.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -18,12 +20,17 @@ public static class Cli
             "collect" => await CollectAsync(options, args),
             "collect-items" => await CollectItemsAsync(options, args),
             "collect-thumbs" => await CollectThumbsAsync(options, args),
+            "collect-icons" => await CollectIconsAsync(options, args),
             "collect-fill" => await CollectFillAsync(options, args),
             "recollect" => await RecollectAsync(options, args),
             "reuse" => Reuse(options, args),
             "merge-comments" => MergeComments(options, args),
             "read-page" => await ReadPageAsync(args),
             "og" => OgImages(options, args),
+            "validate-en" => ValidateEnglish(options, args),
+            "semantic-check" => SemanticCheck(options, args),
+            "semantic-index" => await SemanticIndexAsync(options, args),
+            "semantic-search" => await SemanticSearchAsync(options, args),
             _ => Validate(options, args),
         };
     }
@@ -45,13 +52,15 @@ public static class Cli
         PaperJson.Write(path, edition);
 
         // 시험 수집(--out)일 때는 data/img를 건드리지 않는다.
+        var thumbMaker = new ThumbnailMaker(http, options, browser);
         var thumbs = Option(args, "--out") is null
-            ? await new ThumbnailMaker(http, options).MakeAllAsync(edition, CancellationToken.None)
+            ? await thumbMaker.MakeAllAsync(edition, CancellationToken.None)
             : (Made: 0, Skipped: 0);
+        var icons = Option(args, "--out") is null ? await MakeIconsApartAsync(edition.Date) : "skipped";
 
         var images = edition.Stories.Count(s => s.Image is not null);
         var descriptions = edition.Stories.Count(s => s.Description is not null);
-        Console.WriteLine($"Collected: {edition.Date} · stories {edition.Stories.Count} (images {images}, WebP images {thumbs.Made}, descriptions {descriptions}, comment files {totals.Count}, sources reopened in a browser {browser.Opened}, images found in HN text links {collector.FromTextLinks}, dropped as [dupe] {collector.Dupes.Count})");
+        Console.WriteLine($"Collected: {edition.Date} · stories {edition.Stories.Count} (images {images}, WebP images {thumbs.Made} (through a browser {thumbMaker.FromBrowser}), {icons}, descriptions {descriptions}, comment files {totals.Count}, sources reopened in a browser {browser.Opened}, images found in HN text links {collector.FromTextLinks}, dropped as [dupe] {collector.Dupes.Count})");
         Console.WriteLine(path);
         return 0;
     }
@@ -84,9 +93,75 @@ public static class Cli
         }
 
         var edition = PaperJson.Read<RawEdition>(options.RawPath(date))!;
+        var withImage = edition.Stories.Where(s => s.Image is not null).ToList();
+        var missing = withImage
+            .Where(s => !File.Exists(options.ThumbPath(date, s.Id)) || !File.Exists(options.ThumbPath(date, s.Id, ThumbnailMaker.SmallWidth)))
+            .ToList();
         using var http = HnCollector.CreateHttpClient();
-        var (made, skipped) = await new ThumbnailMaker(http, options).MakeAllAsync(edition, CancellationToken.None);
-        Console.WriteLine($"Compressed images: {date} · saved {made}, kept the source URL {skipped} (download or decoding failed)");
+        await using var browser = new BrowserFetcher();
+        var maker = new ThumbnailMaker(http, options, browser);
+        var (made, skipped) = await maker.MakeAllAsync(edition with { Stories = missing }, CancellationToken.None);
+        var icons = await MakeIconsApartAsync(date);
+        Console.WriteLine($"Compressed images: {date} · saved {made} (through a browser {maker.FromBrowser}), already there {withImage.Count - missing.Count}, kept the source URL {skipped} (download or decoding failed), {icons}");
+        return 0;
+    }
+
+    private static async Task<string> MakeIconsApartAsync(string date)
+    {
+        var self = Environment.ProcessPath!;
+        var info = new ProcessStartInfo(self) { RedirectStandardOutput = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(self) == "dotnet")
+            info.ArgumentList.Add(typeof(Cli).Assembly.Location);
+        info.ArgumentList.Add("collect-icons");
+        info.ArgumentList.Add(date);
+        try
+        {
+            using var process = Process.Start(info)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return "stopped after 5 minutes";
+            }
+            var line = (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
+            return process.ExitCode == 0 && line is not null
+                ? line
+                : $"failed (exit {process.ExitCode}): {(await error).Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim()}";
+        }
+        catch (Exception e)
+        {
+            return $"failed: {e.Message}";
+        }
+    }
+
+    private static async Task<int> CollectIconsAsync(PaperOptions options, string[] args)
+    {
+        var date = args.Length > 1 ? args[1] : null;
+        if (date is not null && (!Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date))))
+        {
+            Console.Error.WriteLine("Give a date that has a raw edition, or no date for every edition. Example: collect-icons 2026-10-04");
+            return 2;
+        }
+
+        AppContext.SetSwitch("System.Net.Security.UseNetworkFramework", false);
+
+        List<string> dates = date is not null
+            ? [date]
+            : Directory.EnumerateFiles(options.RawDirectory, "*.json")
+                .Select(f => Path.GetFileNameWithoutExtension(f))
+                .Where(d => Kst.DatePattern.IsMatch(d))
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        var stories = dates.SelectMany(d => PaperJson.Read<RawEdition>(options.RawPath(d))?.Stories ?? []).Where(s => !s.Excluded);
+        using var http = HnCollector.CreateHttpClient();
+        var (made, missing) = await new IconMaker(http, options).MakeAllAsync(stories, CancellationToken.None);
+        Console.WriteLine($"Site icons: {dates.Count} editions · saved {made}, not found {missing} (looked for again after 30 days)");
         return 0;
     }
 
@@ -111,7 +186,8 @@ public static class Cli
         var totals = await collector.CollectItemsAsync(addedOnly, CommentLimit(args),
             id => options.RawItemPath(date, id), CancellationToken.None);
         PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(filled, totals));
-        var thumbs = await new ThumbnailMaker(http, options).MakeAllAsync(addedOnly, CancellationToken.None);
+        var thumbs = await new ThumbnailMaker(http, options, browser).MakeAllAsync(addedOnly, CancellationToken.None);
+        await MakeIconsApartAsync(date);
 
         var keptIds = filled.Stories.Select(s => s.Id).ToHashSet();
         var removed = edition.Stories.Where(s => !keptIds.Contains(s.Id)).ToList();
@@ -161,7 +237,8 @@ public static class Cli
         var totals = await collector.CollectItemsAsync(addedOnly, CommentLimit(args),
             id => options.RawItemPath(date, id), CancellationToken.None);
         PaperJson.Write(options.RawPath(date), HnCollector.WithCommentTotals(recollected, totals));
-        var thumbs = await new ThumbnailMaker(http, options).MakeAllAsync(addedOnly, CancellationToken.None);
+        var thumbs = await new ThumbnailMaker(http, options, browser).MakeAllAsync(addedOnly, CancellationToken.None);
+        await MakeIconsApartAsync(date);
         Console.WriteLine($"Saved: {options.RawPath(date)} (WebP images for new stories {thumbs.Made}, comment files {totals.Count}/{added.Count}, sources reopened in a browser {browser.Opened})");
         return totals.Count == added.Count ? 0 : 1;
     }
@@ -181,7 +258,9 @@ public static class Cli
         Console.WriteLine($"Reused translations: {date} ({lang.EnglishName})");
         Console.WriteLine($"Titles: in this edition {result.Titles.Kept}, carried from past editions {result.Titles.Carried}, to translate {result.Titles.Missing}");
         Console.WriteLine($"Bodies: in this edition {result.Bodies.Kept}, carried from past editions {result.Bodies.Carried}, to write {result.Bodies.Missing}");
-        Console.WriteLine($"Comments: in this edition {result.Comments.Kept}, carried from past editions {result.Comments.Carried}, to translate {result.Comments.Missing}");
+        Console.WriteLine(lang.TranslatesComments
+            ? $"Comments: in this edition {result.Comments.Kept}, carried from past editions {result.Comments.Carried}, to translate {result.Comments.Missing}"
+            : $"Comments: not translated into {lang.EnglishName} (paused), so none carried");
         if (result.NeedTitle.Count > 0)
         {
             Console.WriteLine("Stories whose titles need translating:");
@@ -340,6 +419,44 @@ public static class Cli
         return errors.Count == 0 ? 0 : 1;
     }
 
+    private static int ValidateEnglish(PaperOptions options, string[] args)
+    {
+        var date = args.Length > 1 ? args[1] : null;
+        if (date is null || !Kst.DatePattern.IsMatch(date) || !File.Exists(options.RawPath(date)))
+        {
+            Console.Error.WriteLine("Give a date that has a raw edition. Example: validate-en 2026-10-04 [id ...]");
+            return 2;
+        }
+        var onlyIds = args.Skip(2).Select(a => long.TryParse(a, out var id) ? id : (long?)null).OfType<long>().ToHashSet();
+        var raw = PaperJson.Read<RawEdition>(options.RawPath(date))!;
+        var index = EnglishBodies.Index(options);
+
+        var errors = new List<string>();
+        var (fresh, noSource) = (0, 0);
+        foreach (var story in raw.Stories.Where(s => !s.Excluded && (onlyIds.Count == 0 || onlyIds.Contains(s.Id))))
+        {
+            var label = $"#{story.Rank} (id {story.Id}) English body";
+            if (EnglishBodies.SourceLang(options, date, story.Id) is not { } lang)
+            {
+                noSource++;
+                continue;
+            }
+            if (File.Exists(options.EnglishBodyPath(date, story.Id)))
+                errors.AddRange(EnglishBodies.Check(options, date, story.Id).Select(e => $"{label}: {e}"));
+            if (EnglishBodies.Fresh(options, index, date, story.Id) is null)
+                errors.Add($"{label}: {(index.ContainsKey(story.Id) ? "older than" : "missing for")} data/{lang.Code}/{date}/{story.Id}.json, translate it to data/en/{date}/{story.Id}.json");
+            else
+                fresh++;
+        }
+
+        foreach (var error in errors)
+            Console.WriteLine($"error: {error}");
+        Console.WriteLine(errors.Count == 0
+            ? $"Validation passed: {date} (English) · up to date {fresh}, no Chinese or Korean body yet {noSource}"
+            : $"Validation failed: {date} (English) · errors {errors.Count}, up to date {fresh}");
+        return errors.Count == 0 ? 0 : 1;
+    }
+
     private static async Task<int> ReadPageAsync(string[] args)
     {
         var url = args.Length > 1 && Uri.TryCreate(args[1], UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? u : null;
@@ -400,6 +517,162 @@ public static class Cli
             await Task.Delay(500);
         }
         return null;
+    }
+
+    private sealed record CheckSample(string Text, int[] Ids, float[] Embedding);
+
+    private static string EmbeddingModel(string[] args) =>
+        Option(args, "--model")
+        ?? (Environment.GetEnvironmentVariable("Paper__EmbeddingModel") is { Length: > 0 } env ? env : SemanticIndex.DefaultModel);
+
+    private static int SemanticCheck(PaperOptions options, string[] args)
+    {
+        var dir = options.ModelDirectory(EmbeddingModel(args));
+        using var embedder = TextEmbedder.Load(dir);
+        if (embedder is null)
+        {
+            Console.Error.WriteLine($"Model not found: {dir}");
+            Console.Error.WriteLine("Make it with scripts/export-embedding-model.py.");
+            return 2;
+        }
+        var checkPath = Path.Combine(dir, "check.json");
+        var samples = File.Exists(checkPath) ? PaperJson.Read<List<CheckSample>>(checkPath) ?? [] : [];
+        if (samples.Count == 0)
+        {
+            Console.Error.WriteLine($"Sample file not found: {checkPath}");
+            return 2;
+        }
+
+        var errors = 0;
+        var minCosine = 1f;
+        foreach (var sample in samples)
+        {
+            var ids = embedder.Tokenize(sample.Text);
+            if (!ids.SequenceEqual(sample.Ids))
+            {
+                errors++;
+                var at = ids.Zip(sample.Ids).TakeWhile(p => p.First == p.Second).Count();
+                Console.WriteLine($"Error: tokens differ from token {at}: {Shorten(sample.Text)}");
+                Console.WriteLine($"  Python: {string.Join(' ', sample.Ids.Skip(Math.Max(0, at - 2)).Take(8))}");
+                Console.WriteLine($"  .NET:   {string.Join(' ', ids.Skip(Math.Max(0, at - 2)).Take(8))}");
+                continue;
+            }
+            var vector = embedder.EmbedTokens([ids])[0];
+            var cosine = TensorPrimitives.CosineSimilarity(vector, sample.Embedding);
+            minCosine = Math.Min(minCosine, cosine);
+            if (cosine < 0.999f)
+            {
+                errors++;
+                Console.WriteLine($"Error: vectors differ (cosine {cosine:0.0000}): {Shorten(sample.Text)}");
+            }
+        }
+
+        embedder.EmbedQuery("워밍업");
+        var watch = Stopwatch.StartNew();
+        const int queryRuns = 20;
+        for (var i = 0; i < queryRuns; i++)
+            embedder.EmbedQuery("쿠버네티스 비용 줄이기 " + i);
+        var queryMs = watch.Elapsed.TotalMilliseconds / queryRuns;
+        var chunk = string.Join('\n', samples.Select(s => s.Text).Where(t => t.Length is > 30 and < 1000).Take(6));
+        var chunkTokens = embedder.Tokenize(chunk).Length;
+        watch.Restart();
+        embedder.EmbedDocuments(Enumerable.Repeat(chunk, 8).ToList());
+        var chunkMs = watch.Elapsed.TotalMilliseconds / 8;
+
+        var thresholds = string.Join(", ", new[] { ("en", "space"), ("ko", "우주"), ("zh", "太空") }
+            .Select(q => $"{q.Item1} {embedder.Config.MinScoreFor(q.Item2):0.00}/{embedder.Config.MinScoreFor(q.Item2, relevance: true):0.00}"));
+        Console.WriteLine($"Model: {dir} ({embedder.Config.Source}, {embedder.Dimensions} dimensions, threshold similar/relevance {thresholds})");
+        Console.WriteLine($"Speed: query {queryMs:0}ms, story chunk ({chunkTokens} tokens) {chunkMs:0}ms");
+        Console.WriteLine(errors == 0
+            ? $"Check passed: the tokens of all {samples.Count} samples match, and the lowest vector cosine similarity is {minCosine:0.0000}."
+            : $"Check failed: {errors} errors");
+        return errors == 0 ? 0 : 1;
+    }
+
+    private static (EditionStore Store, SemanticIndex Index, ILoggerFactory Logs) OpenSemantic(PaperOptions options, string[] args, int threads = 0)
+    {
+        var logs = LoggerFactory.Create(b => b.AddSimpleConsole(o =>
+        {
+            o.SingleLine = true;
+            o.TimestampFormat = "HH:mm:ss ";
+        }));
+        var gradients = new GradientLibrary(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
+        var store = new EditionStore(options, gradients, logs.CreateLogger<EditionStore>());
+        var index = new SemanticIndex(options, store, logs.CreateLogger<SemanticIndex>(), EmbeddingModel(args), threads);
+        return (store, index, logs);
+    }
+
+    private static async Task<int> SemanticIndexAsync(PaperOptions options, string[] args)
+    {
+        var (_, index, logs) = OpenSemantic(options, args, Environment.ProcessorCount);
+        using (logs)
+        using (index)
+        {
+            if (index.Embedder is null)
+                return 2;
+            var made = await index.SyncAsync(CancellationToken.None);
+            Console.WriteLine($"Semantic search vectors ready: made {made} new chunks");
+            return 0;
+        }
+    }
+
+    private static async Task<int> SemanticSearchAsync(PaperOptions options, string[] args)
+    {
+        var queries = new List<string>();
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i].StartsWith("--", StringComparison.Ordinal))
+                i++;
+            else if (SearchIndex.Clean(args[i]) is { Length: > 0 } query)
+                queries.Add(query);
+        }
+        if (queries.Count == 0)
+        {
+            Console.Error.WriteLine("Give one or more queries. Example: semantic-search \"AI 코딩 도구\" \"메모리 안전\" --top 15 [--lang zh]");
+            return 2;
+        }
+        if (LangOption(args) is not { } lang)
+            return 2;
+        var top = int.TryParse(Option(args, "--top"), out var n) && n > 0 ? n : 20;
+
+        var (store, index, logs) = OpenSemantic(options, args);
+        using (logs)
+        using (index)
+        {
+            if (index.Embedder is not { } embedder)
+                return 2;
+            await index.SyncAsync(CancellationToken.None);
+
+            var search = new SearchIndex(store, index);
+            var stories = search.Stories(lang);
+            Console.WriteLine($"Model: {index.Model} · {lang.EnglishName} · {stories.Count} stories");
+            foreach (var query in queries)
+            {
+                var minScore = embedder.Config.MinScoreFor(query);
+                var rankScore = embedder.Config.MinScoreFor(query, relevance: true);
+                var results = search.Search(lang, query, SearchSort.Accuracy, page: 1, pageSize: 100_000);
+                var keyword = results.Hits.Where(h => !h.Related).Select(h => h.Story.Raw.Id).ToHashSet();
+                var watch = Stopwatch.StartNew();
+                var scores = index.Score(query, stories);
+                var elapsed = watch.ElapsedMilliseconds;
+                var mean = scores.Average(m => m.Score);
+                var sd = MathF.Sqrt(scores.Average(m => (m.Score - mean) * (m.Score - mean)));
+                Console.WriteLine();
+                Console.WriteLine($"'{query}' keyword hits {results.Total} · similar {results.Related} · threshold similar {minScore:0.00} relevance {rankScore:0.00} · scored in {elapsed}ms · mean {mean:0.000} sd {sd:0.000}");
+                foreach (var match in scores.OrderByDescending(m => m.Score).Take(top))
+                {
+                    var kind = keyword.Contains(match.Story.Raw.Id) ? "keyword" : match.Score >= minScore ? "similar" : match.Score >= rankScore ? "ranked " : "   ·   ";
+                    Console.WriteLine($"  {match.Score:0.000} z{(match.Score - mean) / sd:0.0} {kind}  {match.Story.Date} {Shorten(match.Story.Title, 70)}");
+                }
+            }
+            return 0;
+        }
+    }
+
+    private static string Shorten(string text, int max = 40)
+    {
+        var line = text.ReplaceLineEndings(" ");
+        return line.Length <= max ? line : line[..max] + "…";
     }
 
     private static int CommentLimit(string[] args) =>

@@ -82,6 +82,7 @@ else
 }
 <link rel="icon" href="~/favicon.svg" type="image/svg+xml" asp-append-version="true">
 <link rel="apple-touch-icon" href="~/apple-touch-icon.png" asp-append-version="true">
+<link rel="manifest" href="@lang.Path("/manifest.webmanifest")">
 <meta name="apple-mobile-web-app-title" content="HN paper">
 <link rel="stylesheet" href="~/css/paper.css" asp-append-version="true">
 <environment exclude="Development">
@@ -228,37 +229,49 @@ isSupported().then(ok => ok && getAnalytics(app));
   document.addEventListener('auxclick', onClick, true);
   // 30초는 스크롤 없이 한 화면을 읽는 시간도 넣으려고 둔 값이고, SiteAnalytics.cs의 hnpaper.active.time 설명과 Grafana 패널 설명이 이 값을 적고 있다.
   const idle = 30000;
-  let active = 0, last = document.visibilityState === 'visible' ? performance.now() : null;
-  const settle = () => {
+  let active = 0, last = document.visibilityState === 'visible' ? performance.now() : null, shown = null;
+  const add = now => { if (last !== null) active += Math.min(now - last, idle); };
+  const input = e => {
+    if (document.visibilityState !== 'visible') return;
+    if (e.type === 'pointermove' && !document.hasFocus()) return;
     const now = performance.now();
-    if (last !== null) active += Math.min(now - last, idle);
-    last = document.visibilityState === 'visible' ? now : null;
+    if (last === null) last = shown;
+    add(now);
+    last = now;
+    shown = null;
   };
   for (const type of ['scroll', 'wheel', 'keydown', 'pointerdown', 'pointermove', 'touchstart'])
-    addEventListener(type, settle, { capture: true, passive: true });
+    addEventListener(type, input, { capture: true, passive: true });
   const report = () => {
-    settle();
+    add(performance.now());
+    last = shown = null;
     const seconds = Math.floor(active / 1000);
     if (seconds < 1) return;
     active -= seconds * 1000;
     send({ t: 'active', path, seconds: Math.min(seconds, 3600) });
   };
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' ? report() : settle());
-  // 같은 탭에서 다른 페이지로 가면 탭이 보이는 채로 뒤로 가기 캐시(bfcache)에 들어가므로, 떠날 때 마지막 입력 시각을 지워야
-  // 캐시에 있던 시간이 돌아온 뒤(pageshow)에 더해지지 않는다.
-  addEventListener('pagehide', () => { report(); last = null; });
-  addEventListener('pageshow', settle);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') report();
+    else shown = performance.now();
+  });
+  addEventListener('pagehide', report);
+  addEventListener('pageshow', e => { if (e.persisted && document.visibilityState === 'visible') last = performance.now(); });
   const article = document.querySelector('.story-page .article');
   if (!article) return;
-  let seen = 0, sent = false;
+  const text = article.querySelector('.article-text');
+  let seen = 0, body = 0, sent = false;
+  const reached = el => {
+    const r = el.getBoundingClientRect();
+    return r.height > 0 ? Math.min(1, Math.max(0, (innerHeight - r.top) / r.height)) : 0;
+  };
   const measure = () => {
-    const r = article.getBoundingClientRect();
-    seen = Math.max(seen, Math.min(1, Math.max(0, (innerHeight - r.top) / r.height)));
+    seen = Math.max(seen, reached(article));
+    if (text) body = Math.max(body, reached(text));
   };
   const flush = () => {
     if (sent) return;
     sent = true;
-    send({ t: 'depth', path, depth: Math.floor(seen * 4) * 25 });
+    send({ t: 'depth', path, depth: Math.floor(seen * 4) * 25, body: text ? Math.floor(body * 4) * 25 : undefined });
   };
   measure();
   addEventListener('scroll', measure, { passive: true });

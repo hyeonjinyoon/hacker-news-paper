@@ -24,21 +24,61 @@ public sealed class BrowserFetcher : IAsyncDisposable
         return result;
     }
 
+    public async Task<byte[]?> FetchBytesAsync(Uri uri, int maxBytes, CancellationToken ct)
+    {
+        byte[]? result = null;
+        await OpenAsync(uri, async (_, response) =>
+        {
+            if (response is { Ok: true } && await response.BodyAsync() is { } body && body.Length <= maxBytes)
+                result = body;
+        }, ct, countAsSource: false);
+        return result;
+    }
+
     public async Task<PageText?> ReadTextAsync(Uri uri, IReadOnlyList<string> clicks, int maxChars, CancellationToken ct)
     {
         PageText? result = null;
         await OpenAsync(uri, async (page, response) =>
         {
+            await SettleAsync(page);
             var clicked = 0;
             while (clicked < clicks.Count && await ClickAsync(page, clicks[clicked]))
                 clicked++;
-            var text = await page.EvaluateAsync<string>(
-                "() => (document.querySelector('article') || document.querySelector('main') || document.body).innerText");
+            if (clicked > 0)
+                await SettleAsync(page);
+            var text = await page.EvaluateAsync<string>(ReadableTextScript);
             var controls = await page.EvaluateAsync<string[]>(ControlsScript);
             result = new PageText(new Uri(page.Url), response?.Status, await page.TitleAsync(),
                 text.Length > maxChars ? text[..maxChars] : text, text.Length > maxChars, controls, clicked);
         }, ct);
         return result;
+    }
+
+    private const string ReadableTextScript =
+        "() => (document.querySelector('article') || document.querySelector('main') || document.body).innerText";
+
+    private static async Task SettleAsync(IPage page)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        string? last = null;
+        while (true)
+        {
+            try
+            {
+                var text = await page.EvaluateAsync<string>(ReadableTextScript);
+                if (text == last && text.Trim().Length >= 200)
+                    return;
+                last = text;
+            }
+            catch (PlaywrightException)
+            {
+                last = null;
+                await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded);
+            }
+            if (DateTime.UtcNow >= deadline)
+                return;
+            await page.WaitForTimeoutAsync(500);
+        }
     }
 
     private static readonly AriaRole[] ClickableRoles =
@@ -88,7 +128,7 @@ public sealed class BrowserFetcher : IAsyncDisposable
         return false;
     }
 
-    private async Task OpenAsync(Uri uri, Func<IPage, IResponse?, Task> read, CancellationToken ct)
+    private async Task OpenAsync(Uri uri, Func<IPage, IResponse?, Task> read, CancellationToken ct, bool countAsSource = true)
     {
         await _lock.WaitAsync(ct);
         try
@@ -101,7 +141,8 @@ public sealed class BrowserFetcher : IAsyncDisposable
             if (await LaunchAsync() is not { } browser)
                 return;
 
-            Opened++;
+            if (countAsSource)
+                Opened++;
             // 글마다 새 컨텍스트(창)를 열어 쿠키가 다음 글로 넘어가지 않게 한다.
             await using var context = await browser.NewContextAsync();
             var page = await context.NewPageAsync();

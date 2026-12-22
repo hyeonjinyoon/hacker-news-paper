@@ -71,7 +71,7 @@ public static partial class EditionValidator
             warnings.Add($"{label}: raw comments are missing (collect them with collect-items).");
         if (part is null or "body")
             ValidateBody(lang, label, story, raw, body, errors, warnings);
-        if (part is null or "comments")
+        if (part is null or "comments" && lang.TranslatesComments)
             ValidateComments(lang, label, story, raw, comments, errors, warnings);
     }
 
