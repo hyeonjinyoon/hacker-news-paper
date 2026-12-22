@@ -67,7 +67,8 @@ public static class Sitemap
         var latest = stamps.Count > 0 ? stamps[0] : DateTime.MinValue;
         var months = EditionStore.Months(store.List(lang));
         var monthPages = months.Skip(1).Where(monthStamps.ContainsKey).Select(m => ($"/editions/{m}", monthStamps[m]));
-        return [("/", latest), ("/editions", months.Count > 0 ? monthStamps.GetValueOrDefault(months[0]) : DateTime.MinValue), .. monthPages, .. editionPages];
+        return [("/", latest), ("/editions", months.Count > 0 ? monthStamps.GetValueOrDefault(months[0]) : DateTime.MinValue),
+            ("/about", DateTime.MinValue), ("/privacy", DateTime.MinValue), .. monthPages, .. editionPages];
     }
 
     private static XElement Url(string siteUrl, Lang lang, string path, DateTime lastModified, List<Lang> alternates) =>

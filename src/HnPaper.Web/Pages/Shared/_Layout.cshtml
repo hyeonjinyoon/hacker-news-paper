@@ -129,6 +129,8 @@ else
   <div class="foot-row">
     <p class="repo-link"><a href="@repoLink" target="_blank" rel="noopener nofollow">@t.SourceCode</a><span class="visits" title="@t.VisitorsTitle"><span>@t.Visitors</span><span>@t.Today @visits.Today.ToString("N0")</span><span>@t.ThisWeek @visits.Week.ToString("N0")</span></span></p>
     <div class="foot-end">
+      <a href="@lang.Path("/about")">@t.AboutPage</a>
+      <a href="@lang.Path("/privacy")">@t.Privacy</a>
       <a href="@lang.Path("/feed.xml")">RSS</a>
       <partial name="_Lang" />
     </div>

@@ -52,7 +52,7 @@ public static partial class LangRouting
 {
     public const string CookieName = "hnp_lang";
     // 크롬이 쿠키 수명을 400일로 자른다.
-    private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
+    internal static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(400);
     private static readonly object ItemKey = new();
     private const string ClosedPrefix = "/jp";
 
@@ -181,6 +181,6 @@ public static partial class LangRouting
         return best;
     }
 
-    [GeneratedRegex(@"^/(?:(?:editions(?:/\d{4}-\d{2})?|search)?|\d{4}-\d{2}-\d{2}(?:/\d+)?)/?$")]
+    [GeneratedRegex(@"^/(?:(?:editions(?:/\d{4}-\d{2})?|search|about|privacy)?|\d{4}-\d{2}-\d{2}(?:/\d+)?)/?$")]
     private static partial Regex PagePath();
 }

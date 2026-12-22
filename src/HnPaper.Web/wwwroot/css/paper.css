@@ -194,8 +194,8 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .repo-link .visits{display:inline-flex;gap:4px;font-variant-numeric:tabular-nums}
 .edition-nav{display:flex;flex-wrap:wrap;gap:8px 24px;margin-bottom:12px;font-size:14px;font-weight:600;color:var(--fg)}
 .edition-nav .to-top{margin-left:auto}
-.foot-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
-.foot-end{display:flex;flex:none;align-items:baseline;gap:16px}
+.foot-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px 16px}
+.foot-end{display:flex;flex:none;align-items:baseline;gap:16px;margin-left:auto}
 .lang{position:relative;flex:none;font-weight:600}
 .lang summary{display:flex;align-items:center;list-style:none;cursor:pointer;user-select:none;transition:opacity .2s}
 .lang summary::-webkit-details-marker{display:none}
@@ -325,6 +325,15 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
 .md .footnotes li{scroll-margin-top:30vh}
 .md .footnotes li:target{color:var(--fg)}
 .md a.footnote-back-ref{text-decoration:none;margin-right:6px;color:var(--muted)}
+.doc{max-width:716px;margin:0 auto;padding:32px 16px 56px;border-top:0}
+.doc h1{font-size:34px;font-weight:700;line-height:1.4}
+.doc-date{margin-top:6px;font-size:14px;color:var(--muted)}
+.doc .md{margin-top:22px;font-size:17px}
+.doc .md h2{font-size:21px;margin-top:38px}
+.doc table{width:100%;border-collapse:collapse;border-top:2px solid var(--rule);font-size:15px;line-height:1.6}
+.doc :is(th,td){padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.doc :is(th,td):last-child{width:24%;padding-right:0}
+.doc :is(th,td):first-child{width:46%}
 .fn-tip{position:absolute;z-index:20;max-width:min(400px,calc(100vw - 16px));padding:12px 15px;background:var(--bg);color:var(--fg);
   border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.14);font-size:16px;line-height:1.65;letter-spacing:-.2px;pointer-events:none}
 .fn-tip p{margin:0}
@@ -394,6 +403,11 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .md h1,.md h2,.md h3,.md h4{font-size:17px;margin-top:28px}
   .article-text .md li+li{margin-top:8px}
   .fn-tip{font-size:15px}
+  .doc{padding:20px 0 40px}
+  .doc h1{font-size:26px}
+  .doc .md{font-size:16px}
+  .doc .md h2{font-size:19px;margin-top:32px}
+  .doc table{font-size:14px}
   .comment .md{font-size:15px;line-height:1.7}
   .comment{margin-left:calc(min(var(--depth), 6) * 12px);padding-left:10px}
   .story-nav{grid-template-columns:1fr 1fr}

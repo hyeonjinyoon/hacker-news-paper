@@ -1,0 +1,80 @@
+@page "/about"
+@{
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Title"] = $"{t.AboutPage} - Hacker Newspaper";
+    ViewData["OgTitle"] = $"{t.AboutPage} - Hacker Newspaper";
+    ViewData["OgDescription"] = t.AboutPageDescription;
+    ViewData["NavBase"] = lang.Path("/");
+    ViewData["Canonical"] = "/about";
+    ViewData["Alternates"] = Lang.All;
+    // 중국어판의 댓글이 영어 원문이라는 문장은 2026-12-17부터 중국어 댓글 번역을 멈춘 동안만 맞다. 번역을 되살리면 뺀다.
+    var privacy = lang.Path("/privacy");
+}
+<main class="band doc">
+@if (lang == Lang.Zh)
+{
+  <h1>关于本站</h1>
+  <div class="md">
+    <p>Hacker Newspaper 是一份用中文阅读 Hacker News 的晨报。</p>
+    <p>Hacker News 的文章整天都在变动。与其时不时去刷新，不如像读报纸一样，每天早晨看一次就够了。这就是我们做这个网站的原因。本站由个人运营，<a href="@SiteAnalytics.RepoUrl" target="_blank" rel="noopener">源代码在 GitHub 上公开</a>。</p>
+
+    <h2>刊登哪些文章</h2>
+    <ul>
+      <li>每天早晨，我们采集最近一个已经结束的 UTC 日的 Hacker News 首页，按排名最多刊登 30 篇。选题和排序依据的是 Hacker News 的排名，不由本站编辑决定。</li>
+      <li>不收录招聘帖、Show HN、不足 50 分的帖子，以及指向同一原文的重复帖子。</li>
+      <li>每篇文章包括原文摘要、Hacker News 上的讨论概要，以及最多 30 条评论（每条评论下最多收录 2 条回复）。目前中文版的评论以英文原文显示。</li>
+    </ul>
+
+    <h2>摘要和翻译由 AI 完成</h2>
+    <p>本站的摘要和翻译不是人工撰写的，而是由 Anthropic 的 AI 模型 Claude 生成的。</p>
+    <ol>
+      <li>程序采集 Hacker News 的排名、文章和评论。</li>
+      <li>AI 阅读原文和评论，撰写中文摘要。</li>
+      <li>程序检查格式和遗漏后发布。</li>
+    </ol>
+    <p>每天早晨要读完并整理 30 篇文章和数百条评论，靠一个人很难做到，所以我们使用 AI。</p>
+    <p>发布前并没有人逐篇审阅，因此可能出现误译或与原文不符的内容。重要信息请务必查看原文，每篇文章都附有原文和 Hacker News 帖子的链接。</p>
+
+    <h2>版权与更正</h2>
+    <p>文章和评论的版权归原作者及原出处所有。如果您发现错误，或希望撤下自己的文章或评论，请通过 <a href="@SiteAnalytics.IssuesUrl" target="_blank" rel="noopener">GitHub Issues</a> 告诉我们。</p>
+    <p>本站与 Hacker News 及其运营方 Y Combinator 没有关联。</p>
+
+    <h2>访问记录</h2>
+    <p>我们会记录访问统计，以了解哪些文章有人阅读。收集哪些信息、保存多久，请见<a href="@privacy">隐私政策</a>。</p>
+  </div>
+}
+else
+{
+  <h1>소개</h1>
+  <div class="md">
+    <p>Hacker Newspaper는 Hacker News를 한국어로 읽는 아침 신문입니다.</p>
+    <p>Hacker News의 글은 하루 종일 바뀝니다. 수시로 들여다보는 대신, 신문처럼 아침에 한 번 읽고 끝낼 수 있게 하려고 만들었습니다. 개인이 운영하며, <a href="@SiteAnalytics.RepoUrl" target="_blank" rel="noopener">소스 코드는 GitHub에 공개</a>돼 있습니다.</p>
+
+    <h2>어떤 글을 싣나요</h2>
+    <ul>
+      <li>매일 아침, UTC 기준으로 하루가 끝난 가장 최근 날짜의 Hacker News 1면에서 순위대로 최대 30개를 싣습니다. 글과 순서는 운영자가 고르지 않고 Hacker News 순위를 따릅니다.</li>
+      <li>채용 글, Show HN, 50포인트 미만인 글, 같은 원문을 가리키는 중복 글은 뺍니다.</li>
+      <li>기사마다 원문 요약, Hacker News의 반응, 댓글 번역(최대 30개, 한 댓글의 답글은 2개까지)이 있습니다.</li>
+    </ul>
+
+    <h2>요약과 번역은 AI가 합니다</h2>
+    <p>이 사이트의 요약과 번역은 사람이 쓴 것이 아니라 Anthropic의 AI 모델 Claude가 만든 것입니다.</p>
+    <ol>
+      <li>프로그램이 Hacker News의 순위와 글, 댓글을 모읍니다.</li>
+      <li>AI가 원문과 댓글을 읽고 요약을 씁니다. 중국어로 먼저 쓴 뒤 한국어로 옮깁니다.</li>
+      <li>다른 AI가 두 글을 나란히 놓고, 뜻이 달라졌거나 어색한 문장을 고칩니다.</li>
+      <li>프로그램이 형식과 빠진 부분을 검사한 뒤 발행합니다.</li>
+    </ol>
+    <p>매일 아침 글 30개와 댓글 수백 개를 읽고 옮기는 일은 혼자 하기 어려워 AI를 씁니다.</p>
+    <p>발행 전에 사람이 모든 기사를 확인하지는 않습니다. 그래서 잘못 옮긴 문장이나 원문과 다른 내용이 있을 수 있습니다. 중요한 내용은 꼭 원문에서 확인해 주세요. 기사마다 원문과 Hacker News 글로 가는 링크가 있습니다.</p>
+
+    <h2>저작권과 정정</h2>
+    <p>글과 댓글의 저작권은 원래 쓴 사람과 원 출처에 있습니다. 틀린 내용을 찾았거나 자신의 글·댓글을 내리고 싶다면 <a href="@SiteAnalytics.IssuesUrl" target="_blank" rel="noopener">GitHub 이슈</a>로 알려 주세요.</p>
+    <p>이 사이트는 Hacker News나 운영사인 Y Combinator와 관계가 없습니다.</p>
+
+    <h2>방문 기록</h2>
+    <p>어떤 기사가 읽히는지 알기 위해 방문 통계를 기록합니다. 무엇을 얼마나 보관하는지는 <a href="@privacy">개인정보 처리방침</a>에 적었습니다.</p>
+  </div>
+}
+</main>

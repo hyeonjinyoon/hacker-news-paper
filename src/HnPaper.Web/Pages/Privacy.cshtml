@@ -1,0 +1,125 @@
+@page "/privacy"
+@{
+    // 수집하는 항목은 SiteAnalytics.cs(visits.db와 hnpaper.* 지표)와 _Layout.cshtml의 외부 스크립트가 정한다. 거기서 항목이나
+    // 외부 서비스를 더하거나 빼면 이 페이지의 두 언어판과 시행일도 고친다.
+    // 지표가 들어가는 ClickHouse(hnpaper DB)는 ~/.local/otelcol/config.yaml에서 ttl: 0(무기한)이다. 기한을 두면 통계 지표 줄도 고친다.
+    var effective = new DateOnly(2026, 12, 22);
+    var lang = HttpContext.Language();
+    var t = lang.Text;
+    ViewData["Title"] = $"{t.Privacy} - Hacker Newspaper";
+    ViewData["OgTitle"] = $"{t.Privacy} - Hacker Newspaper";
+    ViewData["OgDescription"] = t.PrivacyDescription;
+    ViewData["NavBase"] = lang.Path("/");
+    ViewData["Canonical"] = "/privacy";
+    ViewData["Alternates"] = Lang.All;
+    var detailDays = SiteAnalytics.DetailRetentionDays;
+    var visitDays = SiteAnalytics.VisitRetentionDays;
+    var langDays = (int)LangRouting.CookieLifetime.TotalDays;
+}
+<main class="band doc">
+@if (lang == Lang.Zh)
+{
+  <h1>隐私政策</h1>
+  <p class="doc-date">生效日期：@effective.ToString("yyyy年M月d日", lang.Culture)</p>
+  <div class="md">
+    <p>本站无需注册，也不会要求您提供姓名、电子邮件或电话号码。不过，为了统计访问量并过滤机器人，我们会记录 IP 地址、Cookie 等访问信息，并使用 Google 的统计和广告服务。</p>
+
+    <h2>收集的信息、目的和保存期限</h2>
+    <table>
+      <thead><tr><th>信息</th><th>目的</th><th>保存期限</th></tr></thead>
+      <tbody>
+        <tr><td>IP 地址</td><td>统计访客数，限制来自同一网络的异常访问</td><td>@detailDays 天</td></tr>
+        <tr><td>访问记录：访客 ID、访问日期和时间、浏览次数、来源网站、设备类型、浏览器信息（User-Agent）、浏览器语言和时区，以及根据 IP 推测的国家、地区和城市</td><td>统计独立访客和回访情况，识别机器人</td><td>@visitDays 天</td></tr>
+        <tr><td>阅读记录：打开的页面、阅读时长和滚动位置、点击的链接和按钮、站内搜索词</td><td>了解哪些文章有人阅读，改进网站</td><td>@detailDays 天</td></tr>
+        <tr><td>RSS 请求：阅读器种类和请求信息</td><td>估算订阅人数</td><td>@detailDays 天</td></tr>
+        <tr><td>统计指标：上述访问记录和阅读记录中除 IP 地址和 User-Agent 以外的内容，以及 IP 网段的哈希值</td><td>观察长期趋势</td><td>网站运营期间</td></tr>
+      </tbody>
+    </table>
+    <p>访客 ID 是首次访问时由 IP 地址和浏览器信息经哈希运算得到的 16 位字符，用来判断是否为同一浏览器再次访问。我们不会把它与姓名等身份信息关联。</p>
+    <p>有保存期限的记录到期后，会自动从数据库中删除。</p>
+
+    <h2>Cookie 与浏览器存储</h2>
+    <table>
+      <thead><tr><th>名称</th><th>用途</th><th>有效期</th></tr></thead>
+      <tbody>
+        <tr><td><code>hnp_vid</code></td><td>保存访客 ID</td><td>@visitDays 天</td></tr>
+        <tr><td><code>hnp_lang</code></td><td>记住您选择的语言</td><td>@langDays 天</td></tr>
+        <tr><td><code>hnp-welcome-seen</code></td><td>记录您已看过网站介绍（本地存储）</td><td>直到您清除为止</td></tr>
+        <tr><td><code>_ga</code> 等 Google Cookie</td><td>访问统计和广告</td><td>由 Google 决定</td></tr>
+      </tbody>
+    </table>
+    <p>您可以在浏览器设置中阻止或删除 Cookie。阻止后仍可阅读所有文章，只是网站不会记住您选择的语言。</p>
+
+    <h2>外部服务</h2>
+    <p>打开本站页面时，您的 IP 地址、浏览器信息等会传送给以下服务。这些公司的服务器可能位于您所在国家或地区以外，包括美国。</p>
+    <ul>
+      <li><strong>Google Analytics（Firebase）</strong>：使用 Cookie 收集访问统计。Google 如何使用这些数据，请见<a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">Google 的说明</a>。如不希望被统计，可以安装<a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener">停用插件</a>。</li>
+      <li><strong>Google AdSense</strong>：包括 Google 在内的第三方供应商会使用 Cookie，根据您以往对本站或其他网站的访问来投放广告。您可以在 <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google 广告设置</a>中关闭个性化广告，也可以在 <a href="https://www.aboutads.info" target="_blank" rel="noopener">aboutads.info</a> 停用第三方供应商用于个性化广告的 Cookie。</li>
+      <li><strong>Cloudflare</strong>：所有访问都经由 Cloudflare 的网络到达本站，用于安全防护和加密传输。</li>
+    </ul>
+    <p>除上述服务以及法律要求的情况外，我们不会向他人提供或出售访问记录。</p>
+
+    <h2>您的权利</h2>
+    <p>您可以要求查看、更正、删除自己的访问记录，或要求停止处理。由于记录没有与姓名关联，我们需要您浏览器中 <code>hnp_vid</code> Cookie 的值才能找到对应的记录。</p>
+
+    <h2>联系方式</h2>
+    <p>个人信息相关事务由 Hacker Newspaper 运营者负责。请通过 <a href="@SiteAnalytics.IssuesUrl" target="_blank" rel="noopener">GitHub Issues</a> 联系我们。Issues 对所有人公开，请不要在其中填写 Cookie 值或个人信息，只需说明您的请求，我们会告诉您后续如何提供。</p>
+
+    <h2>政策变更</h2>
+    <p>如果收集的信息或使用的服务有变化，我们会更新本页内容和生效日期。</p>
+  </div>
+}
+else
+{
+  <h1>개인정보 처리방침</h1>
+  <p class="doc-date">시행일: @effective.ToString("yyyy년 M월 d일", lang.Culture)</p>
+  <div class="md">
+    <p>이 사이트에는 회원가입이 없고, 이름이나 이메일, 전화번호를 받지 않습니다. 다만 방문자 수를 세고 봇을 걸러 내기 위해 IP 주소와 쿠키 같은 접속 정보를 기록하며, Google의 통계·광고 서비스를 씁니다.</p>
+
+    <h2>수집하는 정보와 목적, 보관 기간</h2>
+    <table>
+      <thead><tr><th>정보</th><th>목적</th><th>보관 기간</th></tr></thead>
+      <tbody>
+        <tr><td>IP 주소</td><td>방문자 수 집계, 같은 네트워크에서 오는 비정상 접속 제한</td><td>@(detailDays)일</td></tr>
+        <tr><td>방문 기록: 방문자 ID, 방문 날짜와 시각, 페이지를 연 횟수, 들어온 경로, 기기 종류, 브라우저 정보(User-Agent), 브라우저의 언어와 시간대, IP로 추정한 국가·지역·도시</td><td>순 방문자와 재방문 집계, 봇 구분</td><td>@(visitDays)일</td></tr>
+        <tr><td>읽기 기록: 연 페이지, 읽은 시간과 내려 본 정도, 누른 링크와 버튼, 사이트 안 검색어</td><td>어떤 기사가 읽히는지 파악, 사이트 개선</td><td>@(detailDays)일</td></tr>
+        <tr><td>RSS 요청: 리더 종류와 요청 정보</td><td>구독자 수 추정</td><td>@(detailDays)일</td></tr>
+        <tr><td>통계 지표: 위의 방문 기록과 읽기 기록에서 IP 주소와 User-Agent를 뺀 값, IP 대역의 해시값</td><td>장기 추세 확인</td><td>사이트 운영 기간</td></tr>
+      </tbody>
+    </table>
+    <p>방문자 ID는 처음 방문했을 때 IP 주소와 브라우저 정보를 해시로 바꿔 만든 16자리 값입니다. 같은 브라우저로 다시 왔는지 구분하는 데 쓰며, 이름 같은 신원 정보와 연결하지 않습니다.</p>
+    <p>보관 기간이 정해진 기록은 기간이 지나면 데이터베이스에서 자동으로 삭제합니다.</p>
+
+    <h2>쿠키와 브라우저 저장소</h2>
+    <table>
+      <thead><tr><th>이름</th><th>용도</th><th>유효 기간</th></tr></thead>
+      <tbody>
+        <tr><td><code>hnp_vid</code></td><td>방문자 ID 저장</td><td>@(visitDays)일</td></tr>
+        <tr><td><code>hnp_lang</code></td><td>고른 언어 기억</td><td>@(langDays)일</td></tr>
+        <tr><td><code>hnp-welcome-seen</code></td><td>사이트 소개를 이미 봤는지 기억(로컬 저장소)</td><td>직접 지울 때까지</td></tr>
+        <tr><td><code>_ga</code> 등 Google 쿠키</td><td>방문 통계와 광고</td><td>Google이 정한 기간</td></tr>
+      </tbody>
+    </table>
+    <p>브라우저 설정에서 쿠키를 막거나 지울 수 있습니다. 쿠키를 막아도 모든 기사를 읽을 수 있고, 고른 언어만 기억되지 않습니다.</p>
+
+    <h2>외부 서비스</h2>
+    <p>페이지를 열면 IP 주소와 브라우저 정보 등이 아래 서비스로 전송됩니다. 이 회사들의 서버는 미국을 비롯한 해외에 있을 수 있습니다.</p>
+    <ul>
+      <li><strong>Google 애널리틱스(Firebase)</strong>: 쿠키로 방문 통계를 모읍니다. Google이 이 데이터를 어떻게 쓰는지는 <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">Google의 안내</a>에 있습니다. 수집을 원하지 않으면 <a href="https://tools.google.com/dlpage/gaoptout" target="_blank" rel="noopener">차단 부가기능</a>을 설치할 수 있습니다.</li>
+      <li><strong>Google 애드센스</strong>: Google을 포함한 제3자 광고 사업자가 쿠키를 써서, 이 사이트나 다른 사이트를 방문한 기록을 바탕으로 광고를 보여 줄 수 있습니다. 맞춤 광고는 <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google 광고 설정</a>에서 끌 수 있고, 다른 광고 사업자의 맞춤 광고 쿠키는 <a href="https://www.aboutads.info" target="_blank" rel="noopener">aboutads.info</a>에서 거부할 수 있습니다.</li>
+      <li><strong>Cloudflare</strong>: 모든 접속은 보안과 암호화 전송을 위해 Cloudflare 네트워크를 거칩니다.</li>
+      <li><strong>jsDelivr</strong>: 한글 글꼴을 내려받는 곳입니다.</li>
+    </ul>
+    <p>위 서비스와 법에 따른 요청을 빼면, 방문 기록을 다른 곳에 제공하거나 팔지 않습니다.</p>
+
+    <h2>이용자의 권리</h2>
+    <p>자신의 방문 기록을 열람·정정·삭제하거나 처리를 멈춰 달라고 요청할 수 있습니다. 기록이 이름과 연결돼 있지 않아서, 해당하는 기록을 찾으려면 브라우저에 저장된 <code>hnp_vid</code> 쿠키의 값이 필요합니다.</p>
+
+    <h2>문의</h2>
+    <p>개인정보 보호 업무는 Hacker Newspaper 운영자가 맡습니다. <a href="@SiteAnalytics.IssuesUrl" target="_blank" rel="noopener">GitHub 이슈</a>로 연락해 주세요. 이슈는 누구나 볼 수 있으니 쿠키 값이나 개인정보는 적지 말고 요청 내용만 남겨 주시면, 전달할 방법을 알려 드리겠습니다.</p>
+
+    <h2>변경</h2>
+    <p>수집하는 정보나 쓰는 서비스가 바뀌면 이 페이지의 내용과 시행일을 고칩니다.</p>
+  </div>
+}
+</main>

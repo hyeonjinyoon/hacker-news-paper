@@ -37,8 +37,8 @@ public sealed partial class SiteAnalytics : IDisposable
     private const int DailyDistinctLimit = 2000;
     private const string Overflow = "(하루 한도 초과)";
 
-    private static readonly int VisitRetentionDays = (int)CookieLifetime.TotalDays;
-    private const int DetailRetentionDays = 90;
+    internal static readonly int VisitRetentionDays = (int)CookieLifetime.TotalDays;
+    internal const int DetailRetentionDays = 90;
     private static readonly string[] DetailTables =
         ["page_views", "visitor_ips", "crawls", "searches", "not_found", "clicks", "ui_clicks", "read_depth", "active_time", "view_beacons", "feed_fetches"];
 
@@ -442,7 +442,7 @@ public sealed partial class SiteAnalytics : IDisposable
             return _store.Load(lang, rest.Trim('/')) is not null;
         if (MonthPath().IsMatch(rest))
             return EditionStore.Months(_store.List(lang)).Contains(rest.TrimEnd('/')[^7..]);
-        return rest is "/" or "/search" or "/editions";
+        return rest is "/" or "/search" or "/editions" or "/about" or "/privacy";
     }
 
     private static string PageType(string path)
@@ -1057,7 +1057,8 @@ public sealed partial class SiteAnalytics : IDisposable
         }
     }
 
-    private const string RepoUrl = "https://github.com/hyeonjinyoon/hacker-news-paper";
+    internal const string RepoUrl = "https://github.com/hyeonjinyoon/hacker-news-paper";
+    internal const string IssuesUrl = RepoUrl + "/issues";
 
     public IResult OpenRepo(HttpContext http)
     {
