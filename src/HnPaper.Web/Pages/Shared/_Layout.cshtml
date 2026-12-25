@@ -6,6 +6,7 @@
     var t = lang.Text;
     var visits = Analytics.VisitorCounts(lang.Zone);
     var home = lang.Path("/");
+    var christmas = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, lang.Zone) is { Month: 12, Day: 24 or 25 };
     var repoLink = "/go/github?from=" + Uri.EscapeDataString(lang.Path(Context.Request.Path.Value ?? "/"));
     var navBase = ViewData["NavBase"] as string ?? "";
     var title = ViewData["Title"] as string ?? "Hacker Newspaper";
@@ -24,7 +25,7 @@
     var alternates = canonicalPath is not null && ViewData["Alternates"] is IReadOnlyList<Lang> { Count: > 1 } others && others.Contains(lang) ? others : [];
 }
 <!doctype html>
-<html lang="@lang.HtmlLang">
+<html lang="@lang.HtmlLang" class="@(christmas ? "christmas" : null)">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

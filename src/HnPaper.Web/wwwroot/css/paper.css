@@ -1,16 +1,19 @@
 :root{
   --bg:#fff;--fg:#111;--sub:#5a5a5a;--muted:#767676;--line:#e5e5e5;--rule:#111;
   --ph:#f4f4f4;--hl:#e6e6e6;--dim:rgba(0,0,0,.16);
+  --xmas-red:#cc1010;--xmas-green:#005a00;
 }
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     --bg:#121212;--fg:#ececec;--sub:#c9c9c9;--muted:#9b9b9b;--line:#2c2c2c;--rule:#e6e6e6;
     --ph:#1e1e1e;--hl:#3a3a3a;--dim:rgba(0,0,0,.45);
+    --xmas-red:#ff6b6b;--xmas-green:#5fbf73;
   }
 }
 :root[data-theme="dark"]{
   --bg:#121212;--fg:#ececec;--sub:#c9c9c9;--muted:#9b9b9b;--line:#2c2c2c;--rule:#e6e6e6;
   --ph:#1e1e1e;--hl:#3a3a3a;--dim:rgba(0,0,0,.45);
+  --xmas-red:#ff6b6b;--xmas-green:#5fbf73;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
@@ -427,3 +430,18 @@ footer .logo{width:fit-content;font-size:24px;margin-bottom:10px;color:var(--fg)
   .story-page{grid-template-columns:minmax(0,684px);grid-template-areas:"head" "main" "right"}
   .story-right{margin-top:14px;padding-top:26px;border-top:3px solid var(--rule)}
 }
+
+/* 크리스마스(_Layout.cshtml이 12월 24–25일에 html에 christmas를 붙인다). 밝은 화면 색은 해커뉴스가 이날 쓰는 상단 바 빨강과 순위 초록이고,
+   어두운 화면에서는 그 색의 대비가 3.3:1, 2.2:1뿐이라 밝은 색을 따로 쓴다.
+   굵은 줄은 위에서부터 빨강과 초록이 번갈아 나온다. 1면은 날마다 빠지는 섹션이 있어 푸터 색을 바로 위 #rank의 순서로 정하고,
+   기사 페이지는 1311px 이하에서 .story-right의 빨간 줄이 푸터 앞에 끼어든다. */
+:root.christmas{--rule:var(--xmas-red)}
+.christmas :where(main>.band:nth-of-type(even),.search-form,.comments,footer){--rule:var(--xmas-green)}
+.christmas main:has(>#rank:nth-of-type(even))~footer,.christmas .search~footer{--rule:var(--xmas-red)}
+@media (min-width:1312px){
+  .christmas .story-page~footer{--rule:var(--xmas-red)}
+}
+.christmas .welcome-actions a{--rule:var(--fg)}
+.christmas header.compact .masthead{border-bottom-width:2px}
+:root.christmas :is(.ranking,.fulllist) .n{color:var(--xmas-red)}
+:root.christmas :is(.ranking,.fulllist) li:nth-child(even) .n{color:var(--xmas-green)}
